@@ -7,23 +7,32 @@ from llm import BadReply, BudgetSpent
 
 HERE = Path(__file__).resolve().parent
 PROMPT = (HERE / "prompts" / "system.md").read_text(encoding="utf-8")
-MAX_STEPS = 12
+MAX_STEPS = 10
 
 
 def _open_cases(cases):
     return [c for c in cases.values() if not c.row and c.refusals < tools.MAX_REFUSALS]
 
 
+def _status(cases):
+    """What is left, per request. Asking for every request in one turn is what keeps the run inside the free quota."""
+    left = [f"{c.case_id}: " + ("calculated, ready to submit" if c.calc else "read the A/B test with referee_test, then calculate"
+                                if c.test and not c.test_read else "investigate if needed, then calculate") for c in _open_cases(cases)]
+    return "Open requests. Make at least one call for EVERY one of them in this turn:\n" + "\n".join(left)
+
+
 def run_session(client, requests, traces=HERE / "traces"):
     """Work one batch until every request is filed, refused too often, or out of steps. Returns the cases."""
     cases = {r["case_id"]: tools.Case(r) for r in requests}
-    start = f"Your requests: {', '.join(cases)}. Open them all first, then investigate and submit each one."
-    contents = [{"role": "user", "parts": [{"text": start}]}]
+    # Every request has to be read, so its records are handed over up front and no call is spent on asking.
+    opened = [json.dumps(c.show(tools.open_case(c)), ensure_ascii=False) for c in cases.values()]
+    contents = [{"role": "user", "parts": [{"text": t} for t in (*opened, _status(cases))]}]
     stopped = "all requests closed"
     for _ in range(MAX_STEPS):
         body = {"systemInstruction": {"parts": [{"text": PROMPT}]}, "contents": contents,
                 "tools": [{"functionDeclarations": tools.DECLARATIONS}],
-                "toolConfig": {"functionCallingConfig": {"mode": "ANY"}}}
+                "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
+                "generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}}
         try:
             try:
                 reply = client.generate(body)
@@ -37,11 +46,10 @@ def run_session(client, requests, traces=HERE / "traces"):
         calls = [p["functionCall"] for p in reply["parts"] if "functionCall" in p]
         answers = [{"functionResponse": {"name": c["name"], "response": tools.call(cases, c["name"], c.get("args")),
                                          **({"id": c["id"]} if "id" in c else {})}} for c in calls]
-        todo = [c.case_id for c in _open_cases(cases)]
-        if not todo:
+        if not _open_cases(cases):
             contents.append({"role": "user", "parts": answers})
             break
-        contents.append({"role": "user", "parts": [*answers, {"text": f"Still to submit: {', '.join(todo)}."}]})
+        contents.append({"role": "user", "parts": [*answers, {"text": _status(cases)}]})
     else:
         stopped = f"step limit of {MAX_STEPS}"
     _save_trace(traces, client.model, cases, contents, stopped)

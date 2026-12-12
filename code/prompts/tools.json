@@ -1,20 +1,5 @@
 [
  {
-  "name": "open_case",
-  "description": "Read a request: question, brief, placements, limits, results and ad copy. Start here.",
-  "parameters": {
-   "type": "object",
-   "properties": {
-    "case_id": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "case_id"
-   ]
-  }
- },
- {
   "name": "judge_evidence",
   "description": "List reports that are superseded, unsigned, pending or from placements the client cannot buy. Use it when the question quotes a figure, a deck, a dashboard or a past report.",
   "parameters": {
@@ -83,7 +68,7 @@
  },
  {
   "name": "calculate",
-  "description": "Compute the budget split, the margins that would flip it and the careless alternative. You supply the rules you read in the question. Never do this arithmetic yourself.",
+  "description": "Compute the budget split and the facts behind it: who is funded, who is not and why, and what would flip the plan. Placement and ad caps are applied automatically. With no optional arguments it does a normal split; add an argument only for a rule the question states. Never do this arithmetic yourself.",
   "parameters": {
    "type": "object",
    "properties": {
@@ -120,7 +105,7 @@
        "usd"
       ]
      },
-     "description": "Signed contribution per outcome for each ad, before any incentive. Use the version in effect at as_of."
+     "description": "Only for objective net_value. Signed contribution per outcome for each ad, before any incentive, in the version in effect at as_of."
     },
     "shared_cap": {
      "type": "object",
@@ -139,7 +124,7 @@
       "ad_ids",
       "usd"
      ],
-     "description": "One cap covering several ads. Use the version in effect at as_of."
+     "description": "Only when the question says one cap covers several ads together. Use the version in effect at as_of. Placement caps are not shared caps."
     },
     "excluded_ads": {
      "type": "array",
@@ -231,9 +216,16 @@
     "case_id": {
      "type": "string"
     },
+    "asks": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "First list every separate thing the question asks for, such as a decision, a comparison, an explanation, a test or an edit. Then make sure the fields below answer each one."
+    },
     "rationale": {
      "type": "string",
-     "description": "25 to 45 words for the client."
+     "description": "25 to 45 words that answer this client's actual question first."
     },
     "evidence": {
      "type": "array",
@@ -260,7 +252,8 @@
       "type": "object",
       "properties": {
        "ad_variant_id": {
-        "type": "string"
+        "type": "string",
+        "description": "The ad being kept or edited. Leave out only for a brand-new ad with no base."
        },
        "element": {
         "type": "string"
@@ -269,7 +262,8 @@
         "type": "string"
        },
        "reference": {
-        "type": "string"
+        "type": "string",
+        "description": "The exact line of copy, image detail or seconds of video, quoted. Not a record id or tool name."
        },
        "reason": {
         "type": "string"
@@ -303,7 +297,8 @@
         "type": "array",
         "items": {
          "type": "string"
-        }
+        },
+        "description": "For proposed: two short names, such as 'current opening' and 'selector shown first'."
        },
        "varied": {
         "type": "array",
@@ -321,13 +316,20 @@
         "type": "string"
        },
        "decision_rule": {
-        "type": "string"
-       },
-       "estimated_cost_usd": {
-        "type": "number"
+        "type": "string",
+        "description": "For proposed: 'Switch if <primary metric> improves and <secondary metric> stays within <limit>, after both arms settle. Otherwise keep <current>.'"
        },
        "fits_deadline": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "Only when the question gives a date for the test result. True if delivery plus reporting time meets it."
+       },
+       "cost_per_arm_usd": {
+        "type": "number",
+        "description": "Only when the question or a limit prices the test. Code totals both arms."
+       },
+       "fees_usd": {
+        "type": "number",
+        "description": "One-time test fees, only when stated."
        }
       },
       "required": [
@@ -341,6 +343,7 @@
    },
    "required": [
     "case_id",
+    "asks",
     "rationale",
     "evidence"
    ]

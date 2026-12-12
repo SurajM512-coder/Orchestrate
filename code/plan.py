@@ -24,13 +24,13 @@ def _unit_value(request, ad_id, unit_values):
     return float(value) - float(request["incentive_cost_usd"] or 0)
 
 
-def metrics(ev, unit_values=None, min_outcomes=1, excluded_ads=()):
+def metrics(ev, unit_values=None, min_outcomes=1, excluded_ads=None):
     """One row per (scope, ad) that ran. `blockers` is empty when the row may be funded.
 
     unit_values: {ad_id: usd contribution per outcome} when the question or a signed limit states it.
-    excluded_ads: ads whose creative fails the placement rules.
+    excluded_ads: {ad_id: reason} for ads ruled out by something other than their results.
     """
-    req, rows = ev["request"], []
+    req, rows, excluded_ads = ev["request"], [], excluded_ads or {}
     limit, meets = float(req["secondary_limit_pct"]), COMPARE[req["secondary_operator"]]
     for scope in ev["scopes"]:
         caps = {l["ad_id"]: l for l in scope["limits"] if l["state"] == "current"}
@@ -59,7 +59,7 @@ def metrics(ev, unit_values=None, min_outcomes=1, excluded_ads=()):
                 (not scope["eligible"], "scope is not eligible"),
                 (scope["max_spend_usd"] == 0, "scope cap is $0"),
                 (cap and cap["max_spend_usd"] == 0, "ad cap is $0"),
-                (ad_id in excluded_ads, "creative fails the placement rules"),
+                (ad_id in excluded_ads, f"ruled out: {excluded_ads.get(ad_id)}"),
                 (outcomes is None, f"qualifying outcome is {status}"),
                 (outcomes is not None and outcomes < min_outcomes, f"{outcomes} outcomes, below the minimum {min_outcomes}"),
                 (ok is None, f"secondary metric is {num_status}"),
@@ -171,8 +171,8 @@ def best_options(rows, request, options):
             (len(set(keys)) < len(keys), "options overlap"),
             (total["usd"] > budget, "over budget"),
             (None in used, "unknown ad or scope"),
-            (any(r and {"scope is not eligible", "creative fails the placement rules"} & set(r["blockers"]) for r in used),
-             "a placement or creative is not allowed"),
+            (any(b.startswith(("scope is not eligible", "ruled out")) for r in used if r for b in r["blockers"]),
+             "a placement or ad is not allowed"),
             (any(r and r["ad_cap_usd"] is not None and b["usd"] > r["ad_cap_usd"] for r, b in zip(used, buys)), "over an ad cap"),
             (any(r and r["scope_cap_usd"] is not None and per_scope[r["scope"]["scope_id"]] > r["scope_cap_usd"] for r in used),
              "over a scope cap"),

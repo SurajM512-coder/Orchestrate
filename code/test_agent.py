@@ -28,26 +28,28 @@ def client(replies, folder, **kw):
 def fresh(case_id, *steps):
     """A case after running the given tool calls, which must all succeed."""
     cases = {case_id: tools.Case(REQS[case_id])}
-    for name, args in (("open_case", {}), *steps):
+    cases[case_id].show(tools.open_case(cases[case_id]))
+    for name, args in steps:
         out = tools.call(cases, name, args | {"case_id": case_id})
         assert "error" not in out, out
     return cases
 
 
-GOOD = {"rationale": "Fund ad_71 in Nashik at $7.34 per verified purchase. The $2.47 refill batch held repeat shoppers, so the new "
+GOOD = {"asks": ["which ad to fund", "a clean comparison"],
+        "rationale": "Fund ad_71 in Nashik at $7.34 per verified purchase. The $2.47 refill batch held repeat shoppers, so the new "
                      "line earns no credit until a clean retest settles.",
         "evidence": [{"source_id": "delivery_623", "detail": "Refill batch with repeat shoppers, kept out of the test."}],
         "comparisons": [
             {"status": "analyzed", "arms": ["arm_01", "arm_02"], "varied": ["opening line"], "held_fixed": ["media"],
              "finding": "ad_71 cost $7.34 from 48 purchases. The refill batch is not comparable, so no lift can be claimed."},
             {"status": "proposed", "arms": ["original", "new line"], "varied": ["opening line"], "held_fixed": ["audience"],
-             "decision_rule": "Switch if cost falls and invalid codes stay within the limit.", "estimated_cost_usd": 40}]}
+             "decision_rule": "Switch if cost falls and invalid codes stay within the limit.", "cost_per_arm_usd": 150}]}
 INVALID = {"ab_test_valid": False, "ab_test_reason": "repeat shoppers in the refill batch"}
 
 
 def test_session_end_to_end_and_replay():
     case = {"case_id": "case_52"}
-    script = [turn(("open_case", case)), turn(("judge_evidence", case), ("referee_test", case)),
+    script = [turn(("judge_evidence", case), ("referee_test", case)),
               turn(("calculate", case | INVALID)), turn(("submit", case | GOOD))]
     with tempfile.TemporaryDirectory() as d:
         live = client(script, d)
@@ -55,10 +57,10 @@ def test_session_end_to_end_and_replay():
         assert json.loads(row["allocations_json"]) == [
             {"ad_variant_id": "ad_71", "scope": {"scope_id": "scope_191"}, "allocation_usd": 150}]
         proposed = json.loads(row["comparisons_json"])[1]
-        assert proposed["available_for_test_usd"] == 0 and proposed["fits_budget"] is False
+        assert "fits_budget" not in proposed  # the request never prices a test, so the $150 is not repeated
         assert proposed["comparison_id"] is None and "\n" not in "".join(map(str, row.values()))
         assert tuple(row) == main.COLUMNS
-        assert live.remaining() == 450 - 4
+        assert live.remaining() == 450 - 3
         # A second run needs neither the network nor a key, and gives the same answer.
         again = client([], d, offline=True)
         assert agent.run_session(again, [REQS["case_52"]], d)["case_52"].row == row
@@ -80,15 +82,13 @@ def test_submit_refuses_unsupported_claims():
 
 
 def test_order_and_arguments_are_enforced():
-    cases = {"case_52": tools.Case(REQS["case_52"])}
+    cases = fresh("case_52")
     ask = lambda name, **a: tools.call(cases, name, {"case_id": "case_52"} | a).get("error", "")
-    assert "open_case" in ask("calculate")
-    ask("open_case")
     assert "call calculate first" in ask("submit", **GOOD)
     assert "referee_test" in ask("calculate")
     assert "does not take" in ask("calculate", budget=9999)
     assert "not ads in this request" in ask("calculate", excluded_ads=[{"ad_id": "ad_05", "reason": "x"}])
-    assert "unknown tool" in tools.call(cases, "open_case", {"case_id": "case_99999"})["error"]
+    assert "unknown tool" in tools.call(cases, "calculate", {"case_id": "case_99999"})["error"]
     assert "cutoff" in ask("open_reference", delivery_id="delivery_999999")
 
 
@@ -112,9 +112,42 @@ def test_invented_rules_are_refused():
     contribution, shared = fresh("case_36"), fresh("case_82")
     assert "999" in ask(contribution, unit_values=values(999))
     assert ask(contribution, unit_values=values(22), shared_cap=None, excluded_ads=None, options=None) == ""
-    assert "5000" in ask(shared, shared_cap={"ad_ids": ["ad_135", "ad_136"], "usd": 5000})
+    for usd in (5000, 80):  # an invented cap changes nothing, and neither does a placement cap passed off as shared
+        out = tools.call(shared, "calculate", {"case_id": "case_82", "shared_cap": {"ad_ids": ["ad_135", "ad_136"], "usd": usd}})
+        assert out["ignored"] and shared["case_82"].calc["rules"]["shared_cap"] is None
     assert "77" in ask(shared, min_outcomes=77)
     assert ask(shared, shared_cap={"ad_ids": ["ad_135", "ad_136"], "usd": 110}) == ""
+
+
+def test_stated_test_price_is_totalled_by_code():
+    case = fresh("case_91", ("calculate", {}))["case_91"]
+    left = case.calc["unallocated_budget_usd"]
+    clean, problems = tools._comparison(case, {"status": "proposed", "arms": ["a", "b"], "varied": ["line"], "held_fixed": ["media"],
+                                               "decision_rule": "Switch if it is cheaper.", "cost_per_arm_usd": 24})
+    assert not problems and (clean["estimated_cost_usd"], clean["available_for_test_usd"]) == (48, left)
+    assert clean["fits_budget"] == (48 <= left)
+
+
+def test_facts_state_the_sums_clients_ask_for():
+    case = tools.Case(data.requests("sample_marketing_requests.csv")["case_07"])
+    text = " ".join(tools.calculate(case)["facts"])
+    for claim in ("TOTAL funded: $143", "26 outcomes", "2 of 28", "(92.86%)", "6.86 points inside"):
+        assert claim in text, claim
+
+
+def test_invalid_test_gives_the_true_reason():
+    cases = fresh("case_52", ("referee_test", {}))
+    facts = " ".join(tools.call(cases, "calculate", INVALID | {"case_id": "case_52"})["facts"])
+    assert "FUND $150: ad_71" in facts and "placement rules" not in facts
+    odd = GOOD["comparisons"] + [GOOD["comparisons"][1] | {"status": "weird"}]
+    assert "must be analyzed or proposed" in tools.call(cases, "submit", GOOD | {"case_id": "case_52", "comparisons": odd})["error"]
+    assert tools._ids("Arm 1 beat ad 9 and Ad_103") == {"arm_01", "ad_09", "ad_103"}
+
+
+def test_ids_may_be_written_naturally():
+    cases = fresh("case_52", ("referee_test", {}), ("calculate", INVALID))
+    natural = GOOD["rationale"].replace("Fund ad_71", "Ad_71 wins, so fund ad 71")
+    assert "accepted" in tools.call(cases, "submit", GOOD | {"case_id": "case_52", "rationale": natural})
 
 
 def test_creative_claims_need_a_source():
@@ -127,9 +160,9 @@ def test_creative_claims_need_a_source():
 
 def test_cut_off_reply_is_retried_and_never_saved():
     case = {"case_id": "case_52"}
-    cut = turn(("open_case", case))
+    cut = turn(("judge_evidence", case))
     cut["candidates"][0]["finishReason"] = "MAX_TOKENS"
-    script = [cut, turn(("open_case", case)), turn(("referee_test", case)), turn(("calculate", case | INVALID)),
+    script = [cut, turn(("referee_test", case)), turn(("calculate", case | INVALID)),
               turn(("submit", case | GOOD))]
     with tempfile.TemporaryDirectory() as d:
         assert agent.run_session(client(script, d), [REQS["case_52"]], d)["case_52"].row
@@ -141,7 +174,7 @@ def test_unfinished_cases_are_labelled():
     with tempfile.TemporaryDirectory() as d:
         agent_traces, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d),)
         try:
-            rows = main.solve(client([turn(("open_case", case))] * 2 * agent.MAX_STEPS, d), [REQS["case_52"]])
+            rows = main.solve(client([turn(("judge_evidence", case))] * 2 * agent.MAX_STEPS, d), [REQS["case_52"]])
         finally:
             agent.run_session.__defaults__ = agent_traces
     assert "rules only" in rows[0]["rationale"] and json.loads(rows[0]["allocations_json"])
@@ -150,7 +183,7 @@ def test_unfinished_cases_are_labelled():
 def test_every_request_opens_and_falls_back():
     for r in REQS.values():
         case = tools.Case(r)
-        assert "error" not in tools.call({r["case_id"]: case}, "open_case", {"case_id": r["case_id"]})
+        case.show(tools.open_case(case))
         row = tools.fallback_row(case)
         spent = sum(a["allocation_usd"] for a in json.loads(row["allocations_json"]))
         assert round(spent + row["unallocated_budget_usd"], 2) == float(r["budget_usd"]), r["case_id"]

@@ -32,14 +32,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--samples", action="store_true", help="run the 37 worked samples instead of the scored requests")
     p.add_argument("--limit", type=int, help="only the first N requests")
+    p.add_argument("--cases", nargs="+", help="only these case ids")
     p.add_argument("--offline", action="store_true", help="replay saved replies, never call the API")
     p.add_argument("--model", default="gemini-3.5-flash-lite")
     p.add_argument("--out", type=Path, help="default: output.csv for a full run, logs/trial.csv for a partial one")
     a = p.parse_args()
     root = data.DATASET.parent
-    a.out = a.out or (root / "logs" / "trial.csv" if a.samples or a.limit else root / "output.csv")
+    a.out = a.out or (root / "logs" / "trial.csv" if a.samples or a.limit or a.cases else root / "output.csv")
     a.out.parent.mkdir(exist_ok=True)
-    requests = list(data.requests("sample_marketing_requests.csv" if a.samples else "marketing_requests.csv").values())[:a.limit]
+    requests = list(data.requests("sample_marketing_requests.csv" if a.samples else "marketing_requests.csv").values())
+    requests = [r for r in requests if not a.cases or r["case_id"] in a.cases][:a.limit]
     rows = solve(Gemini(a.model, a.offline), requests)
     with open(a.out, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, COLUMNS, lineterminator="\n")

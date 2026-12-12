@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: Sat 12 Dec 2026, about 19:44 IST.
+Last updated: Sat 12 Dec 2026, about 20:23 IST.
 
 ## Done
 - Starter code pulled into the user's private repo `SurajM512-coder/Orchestrate` (`origin`); HackerRank's repo is `upstream`.
@@ -22,8 +22,17 @@ Last updated: Sat 12 Dec 2026, about 19:44 IST.
 - `code/test_agent.py`: 10 tests with a fake model. 22 tests pass in total.
 - Second review fixed 7 problems before the push: invented rule values and creative timestamps were accepted, null arguments crashed a tool, cut-off replies were saved, and partial runs would have overwritten `output.csv`.
 
+- Pushed `49c4abf`: trust layer and agent.
+- Creatives: all 79 images and videos described in `code/creatives.json` (17 of 18 allowed 3.8 Flash calls used today). Four spot-checked against the real images, all correct.
+- Sample trials with 3.5 Flash Lite (`code/evaluation/samples.py` scores money and structure, not wording):
+  - Trial 1: 3 of 10 match, 41 calls. Causes: placement caps passed as shared caps, "Ad_103" refused by a case-sensitive id check, rates missing from tools, no thinking, one case at a time.
+  - Trial 2, same 10 after fixes: 9 of 10, 7 calls. Tuned on these, so not a fair score.
+  - Trial 3, 10 unseen samples: 10 of 10 allocations, 9 of 10 fully, 7 calls. This is the honest number. Later edits were tested offline only.
+- 26 tests pass. 3.5 Flash Lite has about 395 of 450 calls left until 13:30 IST Sunday.
+
 ## In progress
-- First real calls (step 1 below).
+- Third review fixed a false reason given to the losing ad of an invalid test, misleading flip points for block bookings, and loose comparison checks.
+- First 25 scored requests (step 1 below).
 
 ## Failing or unhandled cases
 No test fails. These scored cases are not handled yet:
@@ -32,11 +41,11 @@ No test fails. These scored cases are not handled yet:
 | 36, 44, 59, 145, 158, 245, 282, 291, 296, 343, 346, 470, 518, 532, 569, 626 | Signed value per outcome: supported by `unit_values`, but the model must read it from the question. |
 | 293, 442 | Fixed booking packages: supported by mode `options`, tested by hand on 293. The model must fill in the options. |
 | 429 | Second safety check: supported by `excluded_ads`. The model must find the routing review. |
-| Creative-dependent requests | Tool is ready, but `code/creatives.json` does not exist until the 10 vision calls run. |
 
 Correction on record: `case_52` was wrongly reported as a bug. The code handles it correctly.
 
 ## Next steps, in order
-1. First real calls: describe the creatives, then 8 to 10 samples. Decide whether 3.5 Flash Lite is good enough.
-2. Fix problems, try about 25 scored cases, then start the full run before sleeping (target 00:30).
-3. Sunday: evaluator with planted errors, README and both reports, rerun weak cases after 13:30, package, interview prep, submit by 16:30.
+1. Run the first 25 scored cases (`python3 code/main.py --limit 25`). Same batches as the full run, so the replies are reused.
+2. Read the answers, fix problems, then run all 500 (about 350 calls expected). Unfinished cases resume after 13:30 Sunday.
+3. Evaluator with planted errors, one verdict per case, and LLM review of risky cases with 3.1 Flash Lite.
+4. README, usage report, final rerun of weak cases, packaging, interview prep, submit by 16:30 Sunday.

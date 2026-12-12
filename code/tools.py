@@ -9,13 +9,19 @@ import trust
 
 HERE = Path(__file__).resolve().parent
 CREATIVES = HERE / "creatives.json"
-ID = re.compile(r"\b(?:ad|case|scope|delivery|ad-limit|video-segment|outcome-report|secondary-report|ab-test|campaign|arm)_\d+\b")
+ID = re.compile(r"\b(ad-limit|video-segment|outcome-report|secondary-report|ab-test|ad|case|scope|delivery|campaign|arm)[_ ](\d+)\b", re.I)
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+PRICED_TEST = re.compile(r"\$\d[\d.]*[^.?]{0,40}\b(per|each|every)[ -]arm\b", re.I)
 MAX_REFUSALS = 3
 
 
 class ToolError(ValueError):
     """Sent back to the model as text it can act on."""
+
+
+def _ids(text):
+    """Record ids in the text. Prose may write Ad_12 or "ad 12" for ad_12, and "Arm 1" for arm_01."""
+    return {f"{kind.lower()}_{n.zfill(2)}" for kind, n in ID.findall(text)}
 
 
 def _numbers(text):
@@ -33,15 +39,22 @@ class Case:
         self.opened, self.inspected, self.seen_numbers = set(), set(), set()
         self.test = trust.referee(self.evidence, self.facts)
         self.calc = self.row = None
+        # Rules may only come from what the client or a signed limit actually says.
+        terms = [request["question"], *(l["reason"] or "" for s in self.evidence["scopes"] for l in s["limits"])]
+        self.stated = {float(n) for t in terms for n in _numbers(t)}
         self.test_read = False
         self.refusals = 0
 
     def show(self, result):
         """Record what the model is about to read, so later claims can be checked against it."""
         text = json.dumps(result, ensure_ascii=False)
-        self.opened |= set(ID.findall(text))
+        self.opened |= _ids(text)
         self.seen_numbers |= {float(n) for n in _numbers(text)}
         return result
+
+
+def _per(top, bottom):
+    return round(top / bottom, 2) if bottom and top is not None else None
 
 
 def _metric(m):
@@ -94,7 +107,9 @@ def inspect_creative(case, ad_id):
     case.inspected.add(ad_id)
     played = [{"delivery_id": d["delivery_id"], "scope_id": s["scope_id"], "from_s": v["segment_start_ms"] / 1000,
                "to_s": v["segment_end_ms"] / 1000, "playing_at_start": v["playbacks_at_start"],
-               "playing_at_end": v["playbacks_at_end"], "cta_clicks": v["cta_clicks"]}
+               "playing_at_end": v["playbacks_at_end"], "cta_clicks": v["cta_clicks"],
+               "clicks_per_100_playing_at_start": _per(100 * v["cta_clicks"], v["playbacks_at_start"]),
+               "still_watching_pct": _per(100 * v["playbacks_at_end"], v["playbacks_at_start"])}
               for s in case.evidence["scopes"] for d in s["deliveries"] if d["ad_id"] == ad_id for v in d["video_segments"]]
     return {"ad_id": ad_id, "copy": ad["ad_copy"], "cta": ad["cta"],
             "media": [{"file": p, **_described(p)} for p in ad["media_paths"]],
@@ -119,8 +134,10 @@ def open_reference(case, delivery_id=None):
         "media": [{"file": p, **_described(p)} for p in d["ad"]["media_paths"]],
         "scope": {k: s[k] for k in ("scope_id", "country", "region", "audience", "platform", "channel", "language")},
         "spend_usd": d["spend_usd"], "impressions": d["impressions"], "clicks": d["clicks"],
-        "outcomes": [{k: o[k] for k in ("report_id", "event", "count", "reported_on", "measurement_definition")} for o in d["outcomes"]],
-        "secondary": [{k: x[k] for k in ("report_id", "metric", "numerator", "denominator", "window_days")} for x in d["secondary"]],
+        "outcomes": [{k: o[k] for k in ("report_id", "event", "count", "reported_on", "measurement_definition")}
+                     | {"cost_each_usd": _per(d["spend_usd"], o["count"])} for o in d["outcomes"]],
+        "secondary": [{k: x[k] for k in ("report_id", "metric", "numerator", "denominator", "window_days")}
+                      | {"pct": _per(x["numerator"] and 100 * x["numerator"], x["denominator"])} for x in d["secondary"]],
         "fundable": bool(ours and s["eligible"]), "same_success_event": req["success_event"] in events,
         "same_secondary_metric": req["secondary_metric"] in {x["metric"] for x in d["secondary"]},
     }
@@ -132,22 +149,28 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
     named = [x["ad_id"] for x in (*unit_values, *excluded_ads)] + list((shared_cap or {}).get("ad_ids", []))
     if unknown := sorted(set(named) - set(ads)):
         raise ToolError(f"not ads in this request: {unknown}")
-    stated = [x["usd"] for x in unit_values] + [(shared_cap or {}).get("usd", 0)] + [
-        b[k] for o in options for b in o["buys"] for k in ("usd", "outcomes", "adverse", "base")]
+    ignored = []
+    if unit_values and req["objective"] != "net_value":
+        ignored, unit_values = [*ignored, "unit_values: this request does not optimise net value"], ()
+    if shared_cap and float(shared_cap["usd"]) not in case.stated:
+        ignored, shared_cap = [*ignored, "shared_cap: no such cap is stated. Placement and ad caps are applied already"], None
+    if options and mode != "options":
+        ignored, options = [*ignored, "options: only used with mode options"], ()
+    stated = [x["usd"] for x in unit_values] + [b[k] for o in options for b in o["buys"] for k in ("usd", "outcomes")]
     if min_outcomes != 1:
         stated.append(min_outcomes)
-    if invented := [v for v in stated if float(v) and float(v) not in case.seen_numbers]:
-        raise ToolError(f"these rule values appear nowhere in the request or its records: {invented}")
+    if invented := [v for v in stated if float(v) not in case.stated]:
+        raise ToolError(f"the question and signed limits never state these rule values: {invented}")
     for x in excluded_ads:
-        if x["ad_id"] not in case.inspected and not set(ID.findall(x["reason"])) & case.opened:
+        if x["ad_id"] not in case.inspected and not _ids(x["reason"]) & case.opened:
             raise ToolError(f"call inspect_creative for {x['ad_id']} first, or name the record that rules it out")
-    excluded = {x["ad_id"] for x in excluded_ads}
+    excluded = {x["ad_id"]: x["reason"] for x in excluded_ads}
     if case.test:
         if not case.test_read:
             raise ToolError("this request has an A/B test: call referee_test before calculating")
         if ab_test_valid is None or not ab_test_reason:
             raise ToolError("set ab_test_valid and ab_test_reason after reading the assignment notes")
-        excluded |= trust.rejected_ads(case.test, ab_test_valid)
+        excluded |= dict.fromkeys(trust.rejected_ads(case.test, ab_test_valid), "its only evidence is an invalid A/B test")
     values = {x["ad_id"]: float(x["usd"]) for x in unit_values}
     try:
         rows = plan.metrics(case.evidence, values, int(min_outcomes), excluded)
@@ -164,19 +187,67 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
         raise
     except ValueError as e:
         raise ToolError(f"{e}. Read the signed value in the question or the ad limits and pass unit_values") from None
-    careless = trust.naive(rows, req["budget_usd"], allocations)
     case.calc = {"allocations": allocations, "unallocated_budget_usd": left, "rows": rows, "rules": {
         "mode": mode, "min_outcomes": min_outcomes, "unit_values": values, "shared_cap": shared_cap,
-        "excluded_ads": sorted(excluded), "ab_test_valid": ab_test_valid, "ab_test_reason": ab_test_reason}}
-    shown = {"allocations": allocations, "unallocated_budget_usd": left, "projections": detail,
-             "blocked_in_eligible_placements": [
-                 {"ad_id": r["ad_variant_id"], **r["scope"], "blockers": r["blockers"]} for r in rows
-                 if r["blockers"] and "scope is not eligible" not in r["blockers"]],
-             "what_would_change_this": trust.flips(case.evidence, rows, allocations),
-             "careless_plan_would_also_fund": careless["refused"]}
-    if req["objective"] == "net_value":
-        shown["net_value_usd"] = [{"ad_id": r["ad_variant_id"], **r["scope"], "value": r["primary"]["value"]} for r in rows]
-    return shown
+        "excluded_ads": excluded, "ab_test_valid": ab_test_valid, "ab_test_reason": ab_test_reason}}
+    return {"allocations": allocations, "unallocated_budget_usd": left, "facts": _facts(case, rows, allocations, mode == "split"),
+            **({"projections": detail} if detail is not None else {}), **({"ignored": ignored} if ignored else {})}
+
+
+def _totals(funded, spent):
+    """Sums, gaps and complements a client may ask for, so the model never has to work them out."""
+    out = []
+    for r in funded:
+        s = r["secondary"]
+        gap = abs(round(s["limit"] - s["value"], 2))
+        room = f"{gap:g} points inside the {s['limit']:g}% limit" if gap else f"exactly on the {s['limit']:g}% limit, which passes"
+        out.append(f"ROOM: {r['ad_variant_id']} in {r['region']} is {room}. The remaining {s['denominator'] - s['numerator']} of "
+                   f"{s['denominator']} reviewed ({round(100 - s['value'], 2):g}%) are outside {s['name']}.")
+    if len(funded) > 1:
+        bad, base = (sum(r["secondary"][k] for r in funded) for k in ("numerator", "denominator"))
+        out.append(f"TOTAL funded: ${spent:g}; past results together {sum(r['qualifying_outcomes'] for r in funded)} outcomes; "
+                   f"{funded[0]['secondary']['name']} {bad} of {base} ({_per(100 * bad, base)}%).")
+    return out
+
+
+def _facts(case, rows, allocations, by_rate=True):
+    """The decision in plain sentences, so the write-up repeats true reasons instead of guessing at them."""
+    key = lambda x: (x["ad_variant_id"], x["scope"]["scope_id"])
+    paid, index = {key(a): a["allocation_usd"] for a in allocations}, {key(r): r for r in rows}
+
+    def describe(r):
+        p, s, n = r["primary"], r["secondary"], r["qualifying_outcomes"]
+        each = _per(r["spend_usd"], n)
+        result = f"past result {n} outcomes for ${r['spend_usd']:g}" if n is not None else "outcomes still pending"
+        result += f" (${each:g} each)" if each else ""
+        result += f", net value ${p['value']:g}" if p["name"] == "net_value" and p["value"] is not None else ""
+        rate = f"{s['value']:g}% ({s['numerator']} of {s['denominator']})" if s["value"] is not None else s["status"]
+        return f"{r['ad_variant_id']} in {r['region']} ({r['scope']['scope_id']}): {result}; {s['name']} {rate} against {s['operator']} {s['limit']:g}%"
+
+    facts = [f"FUND ${usd:g}: {describe(index[k])}." for k, usd in paid.items()]
+    if not paid:
+        facts.append("FUND NOTHING: no ad passes every check, so the whole budget stays unallocated.")
+    facts += _totals([index[k] for k in paid], sum(paid.values()))
+    for f in trust.flips(case.evidence, rows, allocations):
+        r = index[key(f)]
+        s, who = r["secondary"], f"{r['ad_variant_id']} in {r['region']} ({r['scope']['scope_id']})"
+        if f["state"] == "blocked":
+            until = f" Settles {f['settles_on']}." if f["settles_on"] else ""
+            gap = (f" Misses the limit by {abs(round(s['value'] - s['limit'], 2))} points." if s["meets_limit"] is False else "")
+            facts.append(f"NOT FUNDED because {', '.join(r['blockers'])}: {describe(r)}.{gap}{until}")
+            continue
+        n = f["adverse_events_until_limit_fails"]
+        count = s["numerator"] + n * (1 if s["operator"] == "<=" else -1)
+        what = "more adverse result(s)" if s["operator"] == "<=" else "fewer passing result(s)"
+        facts.append(f"FLIP: {who} fails the limit after {n} {what} in the same cohort, "
+                     f"{_per(100 * count, s['denominator'])}% ({count} of {s['denominator']}).")
+        if by_rate and (rival := f["next_best"]):  # blocks and packages are chosen on whole projections, not on rate
+            facts.append(f"FLIP: {rival['ad_variant_id']} in {index[key(rival)]['region']} ({rival['scope']['scope_id']}) becomes the "
+                         f"better buy if {who} had {rival['outcomes_lost_until_it_wins']} fewer outcomes.")
+    for x in trust.naive(rows, case.request["budget_usd"], allocations)["refused"]:
+        if "scope is not eligible" in x["why_not"]:
+            facts.append(f"TEMPTING BUT REFUSED because {', '.join(x['why_not'])}: {describe(index[key(x)])}.")
+    return facts
 
 
 def _unseen(case, text):
@@ -188,7 +259,7 @@ def _unseen(case, text):
 def _text_problems(case, label, text, numbers=True):
     """Claims in prose must use ids and numbers the model was actually shown for this case."""
     problems = []
-    if ghosts := sorted(set(ID.findall(text)) - case.opened):
+    if ghosts := sorted(_ids(text) - case.opened):
         problems.append(f"{label} mentions records you never opened: {ghosts}")
     if numbers and (unseen := _unseen(case, text)):
         problems.append(f"{label} uses numbers no tool returned: {unseen}")
@@ -202,17 +273,20 @@ def _comparison(case, c):
     done = c.get("status") == "analyzed"
     text = c.get("finding" if done else "decision_rule") or ""
     problems = [f"comparison is missing {missing}"] if missing else []
+    if c.get("status") not in ("analyzed", "proposed"):
+        problems.append("comparison status must be analyzed or proposed")
     if not text:
         problems.append("an analyzed comparison needs finding" if done else "a proposed comparison needs decision_rule")
-    if done and (not case.test or sorted(c.get("arms") or []) != [a["arm_id"] for a in case.test["arms"]]):
-        problems.append("an analyzed comparison must use the recorded arm ids from referee_test")
+    if done:
+        c = c | {"arms": [a["arm_id"] for a in case.test["arms"]]}
     problems += _text_problems(case, "comparison", text, numbers=done)
     clean = {"status": c.get("status"), "comparison_id": case.test["comparison_id"] if done and case.test else None,
              **{k: c.get(k) or [] for k in need[1:]}, "finding" if done else "decision_rule": text}
-    if not done and c.get("estimated_cost_usd") is not None and case.calc:
-        left = case.calc["unallocated_budget_usd"]
-        clean |= {"estimated_cost_usd": c["estimated_cost_usd"], "available_for_test_usd": left,
-                  "fits_budget": c["estimated_cost_usd"] <= left}
+    per_arm = c.get("cost_per_arm_usd")
+    if not done and per_arm and float(per_arm) in case.stated and case.calc:
+        fees = float(c.get("fees_usd") or 0)
+        cost, left = 2 * float(per_arm) + (fees if fees in case.stated else 0), case.calc["unallocated_budget_usd"]
+        clean |= {"estimated_cost_usd": cost, "available_for_test_usd": left, "fits_budget": cost <= left}
         if c.get("fits_deadline") is not None:
             clean["fits_deadline"] = c["fits_deadline"]
     return clean, problems
@@ -241,14 +315,14 @@ def _core_refs(case):
     return refs
 
 
-def submit(case, rationale, evidence=(), creative_recommendations=(), comparisons=()):
+def submit(case, asks, rationale, evidence=(), creative_recommendations=(), comparisons=()):
     if not case.calc:
         raise ToolError("call calculate first: the plan and its metrics come from there")
     funded = {a["ad_variant_id"] for a in case.calc["allocations"]}
     problems = _text_problems(case, "rationale", rationale)
     if not 15 <= len(rationale.split()) <= 60:
         problems.append("rationale must be 15 to 60 words")
-    if funded and not funded & set(ID.findall(rationale)):
+    if funded and not funded & _ids(rationale):
         problems.append(f"rationale must name a funded ad: {sorted(funded)}")
     refs = {}
     for e in evidence:
@@ -266,12 +340,15 @@ def submit(case, rationale, evidence=(), creative_recommendations=(), comparison
         problems += _text_problems(case, "creative recommendation", said, numbers=False)
         problems += _text_problems(case, "creative reference", str(r.get("reference") or ""))
         recs.append({k: r.get(k) for k in ("ad_variant_id", "element", "proposed_change", "reference", "reason", "source_id")})
-    checked = [_comparison(case, c) for c in comparisons]
+    # With no recorded test there is nothing to analyse, so an entry claiming one is dropped, not argued over.
+    checked = [_comparison(case, c) for c in comparisons if case.test or c.get("status") != "analyzed"]
     problems += [p for _, ps in checked for p in ps]
     if case.test and not any(c["status"] == "analyzed" for c, _ in checked):
         problems.append("report the completed A/B test as an analyzed comparison")
     if case.test and not case.calc["rules"]["ab_test_valid"] and not any(c["status"] == "proposed" for c, _ in checked):
         problems.append("the test was ruled invalid, so propose a clean retest")
+    if PRICED_TEST.search(case.request["question"]) and not any("fits_budget" in c for c, _ in checked):
+        problems.append("the question prices a test, so propose it with cost_per_arm_usd set to the stated price")
     if problems:
         case.refusals += 1
         raise ToolError("not accepted, fix and submit again: " + "; ".join(dict.fromkeys(problems)))
@@ -310,7 +387,7 @@ def fallback_row(case):
 # What the model reads about each tool lives beside the system prompt, because it is prompt text.
 DECLARATIONS = json.loads((HERE / "prompts" / "tools.json").read_text(encoding="utf-8"))
 SCHEMAS = {d["name"]: d["parameters"] for d in DECLARATIONS}
-TOOLS = {f.__name__: f for f in (open_case, judge_evidence, referee_test, inspect_creative, open_reference, calculate, submit)}
+TOOLS = {f.__name__: f for f in (judge_evidence, referee_test, inspect_creative, open_reference, calculate, submit)}
 
 
 def call(cases, name, args):
@@ -326,8 +403,6 @@ def call(cases, name, args):
         return {"error": f"{name} does not take {extra}"}
     if absent := [r for r in schema["required"] if r != "case_id" and args.get(r) in (None, "")]:
         return {"error": f"{name} needs {absent}"}
-    if name != "open_case" and case.case_id not in case.opened:
-        return {"error": f"call open_case for {case.case_id} first"}
     try:
         result = TOOLS[name](case, **args)
     except ToolError as e:

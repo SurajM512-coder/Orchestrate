@@ -6,7 +6,7 @@ import trust
 REQS = data.requests()
 
 
-def solve(case_id, excluded=()):
+def solve(case_id, excluded=None):
     req = REQS[case_id]
     ev = data.evidence(req)
     rows = plan.metrics(ev, excluded_ads=excluded)
@@ -38,7 +38,7 @@ def test_invalid_test_funds_the_original():
     assert ref["changed"] == ["opening line added to the copy"]
     excluded = trust.rejected_ads(ref, valid=False)
     assert excluded == {"ad_167"} and not trust.rejected_ads(ref, valid=True)
-    assert {a["ad_variant_id"] for a in solve("case_52", excluded)[2]} == {"ad_71"}
+    assert {a["ad_variant_id"] for a in solve("case_52", dict.fromkeys(excluded, "invalid test"))[2]} == {"ad_71"}
 
 
 def test_clean_batches_are_pooled():
