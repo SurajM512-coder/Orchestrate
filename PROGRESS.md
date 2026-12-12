@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: Sun 13 Dec 2026, about 01:30 IST.
+Last updated: Sun 13 Dec 2026, about 02:25 IST.
 
 ## Done
 - Starter code pulled into the user's private repo `SurajM512-coder/Orchestrate` (`origin`); HackerRank's repo is `upstream`.
@@ -43,6 +43,16 @@ Last updated: Sun 13 Dec 2026, about 01:30 IST.
 - Pushed `05cadab`. Run 4 of the 25 (19 calls, `logs/first25.csv`): budgets unchanged, all pass the raw-record check, the 8 flagged explanations are fixed. 311 calls left until 13:30 IST Sunday. **The user said not to start the other 475 without approval.**
 - New wording problems in run 4: 43 gives a false reason for losing ad_42 (an $80 cap; it only costs more); 65, 67 print raw field names; 52, 55 have placeholder switch rules ("primary metric improves"); 50 tests ad_01 against ad_05 although more than the model check may differ; 61, 64 have no creative recommendation; 46, 60 still use jargon.
 - Fifth review fixed those at their cause: facts use plain words, not field names or team jargon; submit refuses a false "failed" reason, a proposed test of two different ads, and missing keep-visible advice, edit tests or wait dates. Plain-wording refusals stop after two tries so they never cost a correct answer. 30 tests pass; no false alarms on the 37 samples; the 500 plans are unchanged.
+- Pushed `02da23e`. Run 5 of the 25 (26 calls, `logs/first25.csv`): 25 of 25 filed, no fallbacks, budgets identical to runs 3 and 4, the 10 listed wording problems are fixed. 285 calls left until 13:30 IST Sunday. The wording checks cost about 7 extra calls, so 475 requests need about 500 calls.
+- **Main run started (user approved all 475).** Requests 1-129 of 500 filed by 02:07 IST Sunday, no fallbacks; all 148 funding lines pass the separate raw-record check. The quota (our own stop at 450 of 500) is spent until 13:30 IST. `logs/part_130.csv` holds the answers so far; `python3 code/main.py` resumes for free up to the stop.
+- Found and fixed during the run:
+  - Funnel steps came from a set, so the text changed order between processes for 73 requests and saved replies did not replay. Now sorted; two offline replays with different hash seeds are byte-identical.
+  - A 503 or spent quota used to drop batches. Now the run pauses, writes nothing, and the same command resumes; `--finish` labels the rest as rules-only. Refused 5xx calls are not charged to our counter.
+  - 123 called a test invalid because two things changed (wrong budget; sample case_32 shows the right reading). 171 and 192 rejected the ad the sign-off described. 87 said $130 was committed when $65 was. 82, 143, 165, 207 read "next week's budget" as the leftover. 138 misdated a test. 34 "performance deck" requests invite invented claims about a deck nobody supplied. All are now refused or stated in the facts.
+  - A stated shared cap can no longer be dropped, and a requested test must be filed.
+- Sixth review fixed 5 bugs before the commit: an HTTP 400 on one batch would have paused the run forever, an honest "fund nothing" answer could be refused, "$0.55" read as "$0", "missed" read as a claim about the deck, and offline runs did not say how many rows are rules-only. 33 tests pass and the 130-request replay is still byte-identical.
+- For the final pass: 192's proposed test borrows "first flavor" from a batch-mate (the only such leak found in 130).
+- **Do not change prompts, tool schemas or facts text now:** it invalidates saved replies. Submit checks are safe, they only affect sessions they trigger in.
 
 ## Failing or unhandled cases
 No test fails. These scored cases are not handled yet:
@@ -55,7 +65,7 @@ No test fails. These scored cases are not handled yet:
 Correction on record: `case_52` was wrongly reported as a bug. The code handles it correctly.
 
 ## Next steps, in order
-1. Fix the run 4 wording problems, commit, rerun the affected batches (up to 19 calls).
-2. Run the other 475 (about 360 calls at the current rate, more than the calls left tonight). Unfinished cases resume after 13:30 Sunday.
+1. Run 4 wording problems: done.
+2. After 13:30 IST: run requests 130-500 in chunks (about 330 calls of 450), reading each chunk. Unfinished cases resume after 13:30 Sunday.
 3. Evaluator with planted errors, one verdict per case, and LLM review of risky cases with 3.1 Flash Lite.
 4. README, usage report, final rerun of weak cases, packaging, interview prep, submit by 16:30 Sunday.

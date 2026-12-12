@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import tools
-from llm import BadReply, BudgetSpent
+from llm import BadReply
 
 HERE = Path(__file__).resolve().parent
 PROMPT = (HERE / "prompts" / "system.md").read_text(encoding="utf-8")
@@ -38,9 +38,12 @@ def run_session(client, requests, traces=HERE / "traces"):
                 reply = client.generate(body)
             except BadReply:  # usually a one-off, and cheaper to repeat than to restart the batch
                 reply = client.generate(body)
-        except (BadReply, BudgetSpent, RuntimeError) as e:
-            stopped = f"{type(e).__name__}: {e}"
+        except BadReply as e:
+            stopped = f"BadReply: {e}"
             break
+        except RuntimeError as e:  # quota or outage: the run pauses, and saved replies bring it back to this point
+            _save_trace(traces, client.model, cases, contents, f"{type(e).__name__}: {e}")
+            raise
         # Returned unchanged, because Gemini signs its reasoning and checks it on the next turn.
         contents.append(reply | {"role": "model"})
         calls = [p["functionCall"] for p in reply["parts"] if "functionCall" in p]

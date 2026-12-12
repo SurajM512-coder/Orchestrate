@@ -48,6 +48,8 @@ GOOD = {"asks": ["which ad to fund", "a clean comparison"],
              "decision_rule": "Switch if cost falls and invalid codes stay within the limit."}]}
 APPROVED = [{"ad_id": a, "meets": True, "detail": "common storefront photo"} for a in ("ad_71", "ad_167")]
 INVALID = {"ab_test_valid": False, "ab_test_reason": "repeat shoppers in the refill batch", "approvals": APPROVED}
+NEW_YORK_TEST = {"cost_per_arm_usd": 22, "fees_usd": 6, "start_date": "2026-01-28", "result_deadline": "2026-01-31",
+                 "needed_per_arm": 15, "available_per_arm": 34, "daily_per_arm": 18, "review_days": 2}
 READ = (("referee_test", {}), ("inspect_creative", {"ad_id": "ad_71"}), ("inspect_creative", {"ad_id": "ad_167"}))
 
 
@@ -120,21 +122,22 @@ def test_invented_rules_are_refused():
     contribution, shared = fresh("case_36"), fresh("case_82")
     assert "999" in ask(contribution, unit_values=values(999))
     assert ask(contribution, unit_values=values(22), shared_cap=None, excluded_ads=None, options=None) == ""
-    for usd in (5000, 80):  # an invented cap changes nothing, and neither does a placement cap passed off as shared
-        out = tools.call(shared, "calculate", {"case_id": "case_82", "shared_cap": {"ad_ids": ["ad_135", "ad_136"], "usd": usd}})
-        assert out["ignored"] and shared["case_82"].calc["rules"]["shared_cap"] is None
-    assert "77" in ask(shared, min_outcomes=77)
+    for usd in (5000, 80):  # an invented cap, or a placement cap passed off as shared, never replaces the stated one
+        assert "states a shared cap" in ask(shared, shared_cap={"ad_ids": ["ad_135", "ad_136"], "usd": usd})
+    out = tools.call(contribution, "calculate", {"case_id": "case_36", "unit_values": values(22), "shared_cap": {"ad_ids": ["ad_09"], "usd": 5000}})
+    assert out["ignored"] and contribution["case_36"].calc["rules"]["shared_cap"] is None
+    assert "77" in ask(shared, min_outcomes=77, shared_cap={"ad_ids": ["ad_135", "ad_136"], "usd": 110})
     assert ask(shared, shared_cap={"ad_ids": ["ad_135", "ad_136"], "usd": 110}) == ""
 
 
 def test_code_prices_and_dates_the_test():
     cases = fresh("case_50", ("calculate", {}))
-    terms = {"case_id": "case_50", "cost_per_arm_usd": 22, "fees_usd": 6, "start_date": "2026-01-28", "result_deadline": "2026-01-31",
-             "needed_per_arm": 15, "available_per_arm": 34, "daily_per_arm": 18, "review_days": 2}
+    terms = {"case_id": "case_50"} | NEW_YORK_TEST
     got = tools.call(cases, "plan_test", terms)
     assert (got["estimated_cost_usd"], got["available_for_test_usd"], got["fits_budget"]) == (50, 51, True)
     assert "result on 2026-01-31" in " ".join(got["facts"]) and got["fits_deadline"]  # one delivery day, then two review days
-    assert "never state" in tools.call(cases, "plan_test", terms | {"cost_per_arm_usd": 9.5})["error"]
+    error = tools.call(cases, "plan_test", terms | {"cost_per_arm_usd": 9.5})["error"]
+    assert "never state these values: [9.5]" in error and "22.0" in error  # the way out is in the message
 
 
 def test_requests_create_duties():
@@ -153,6 +156,9 @@ def test_requests_create_duties():
 
     facts = " ".join(tools.call(fresh("case_65"), "calculate", {"case_id": "case_65"})["facts"])
     assert "288 at the step 'announcement scheduled' and 69 at 'first confirmed" in facts and "_confirmed" not in facts
+    steps = list(tools._funnel(tools.Case(REQS["case_37"]), tools.Case(REQS["case_37"]).evidence["scopes"][0], "ad_98"))
+    assert steps == sorted(steps)  # saved replies replay only if the text never changes order
+    assert tools._ids("Outcome report 1682") == {"outcome-report_1682"}
 
     facts = " ".join(tools.call(fresh("case_49"), "calculate", {"case_id": "case_49"})["facts"])
     assert "others is device (mobile can be booked; desktop cannot)." in facts  # both regions hold both kinds
@@ -193,16 +199,17 @@ def test_client_wording_names_real_reasons():
     assert "ad_42 failed nothing" in filed("case_43", plain + "Ad_42 failed to clear the $80 ceiling.")
     assert filed("case_43", plain + "Ad_42 also passes, but each kept order cost $7.54.") == "accepted"
     assert filed("case_43", plain + "Some ad_41 buyers failed to keep their orders.") == "accepted"
-    assert "internal wording ['outcomes', 'retained_order']" in filed("case_43", plain + "It had 20 outcomes of type retained_order.")
+    assert "internal wording ['incumbent', 'retained_order']" in filed("case_43", plain + "The incumbent had 20 retained_order.")
+    assert filed("case_43", plain + "That clears the minimum of 9 outcomes.") == "accepted"  # the client's own word
 
     cases = fresh("case_43", ("calculate", {}))  # wording alone never costs a correct answer its place
     for i in range(tools.MAX_REFUSALS):
-        got = tools.call(cases, "submit", {"case_id": "case_43", "asks": ["x"], "evidence": [], "rationale": plain + "It had 20 outcomes."})
+        got = tools.call(cases, "submit", {"case_id": "case_43", "asks": ["x"], "evidence": [], "rationale": plain + "It is the incumbent."})
     assert got == {"accepted": "case_43"}
 
     test = {"status": "proposed", "varied": ["model check first"], "held_fixed": ["audience"], "decision_rule": "Switch if each kit gets cheaper."}
     kits = "Reserve ad_01 in New York City and ad_05 in Chicago first, which leaves room for the test there by the end of January."
-    price = ("plan_test", {"cost_per_arm_usd": 22, "fees_usd": 6})
+    price = ("plan_test", NEW_YORK_TEST)
     def arms(*names, **change):
         cases = fresh("case_50", ("calculate", {}), price)
         return tools.call(cases, "submit", {"case_id": "case_50", "asks": ["test"], "evidence": [], "rationale": kits,
@@ -223,8 +230,57 @@ def test_client_wording_names_real_reasons():
     assert "settles on 2026-09-01" in tools.call(wait, "submit", late)["error"]
 
 
+def test_claims_must_fit_the_plan():
+    cases = fresh("case_123", ("referee_test", {}))
+    ask = lambda why, valid=False: tools.call(cases, "calculate", {"case_id": "case_123", "ab_test_valid": valid, "ab_test_reason": why})
+    assert "do not make a test invalid" in ask("several things changed together")["error"]
+    assert ask("random, exclusive arms", True)["allocations"][0]["ad_variant_id"] == "ad_176"  # as in sample case_32
+    assert "error" not in ask("repeat shoppers in one batch")
+
+    cases = fresh("case_87", ("calculate", {}))
+    answer = {"case_id": "case_87", "asks": ["commit"], "evidence": []}
+    tail = " to ad_12 in Seattle, where each first order cost $5.99. Ad_13 is still waiting for its results."
+    assert "only $65 of the $130" in tools.call(cases, "submit", answer | {"rationale": "Yes, you can commit $130" + tail})["error"]
+    assert "accepted" in tools.call(cases, "submit", answer | {"rationale": "Of the $130, commit only $65" + tail})
+
+    cases = fresh("case_171", *(("inspect_creative", {"ad_id": a}) for a in ("ad_67", "ad_68")))
+    judged = lambda ok: {"case_id": "case_171", "approvals": [{"ad_id": a, "meets": a == ok, "detail": "copy"} for a in ("ad_67", "ad_68")]}
+    assert "Compare the candidates once more" in tools.call(cases, "calculate", judged(None))["error"]
+    assert tools.call(cases, "calculate", judged(None))["allocations"] == []  # a second, considered no is accepted
+    nothing = {"case_id": "case_171", "asks": ["fund"], "evidence": [], "rationale": "No existing ad can be funded, so $145 stays unallocated: "
+               "neither video shows the weekend retailer message that the placement review asks for."}
+    assert "accepted" in tools.call(dict(cases), "submit", nothing)
+    cases["case_171"].row = None
+    assert tools.call(cases, "calculate", judged("ad_68"))["allocations"][0]["ad_variant_id"] == "ad_68"
+
+    assert tools.DECK_CLAIM.search("The deck incorrectly credited ad_42.") and not tools.DECK_CLAIM.search(
+        "The deck credits one ad, but ad_42 missed the limit.")
+    both = ("ad_21", "ad_23")
+    cases = fresh("case_138", *(("inspect_creative", {"ad_id": a}) for a in both),
+                  ("calculate", {"approvals": [{"ad_id": a, "meets": True, "detail": "booth cut"} for a in both]}))
+    ask = {"case_id": "case_138", "cost_per_arm_usd": 23}
+    assert "dates this test" in tools.call(cases, "plan_test", ask)["error"]
+    dated = ask | {"start_date": "2026-12-10", "needed_per_arm": 19, "available_per_arm": 24, "daily_per_arm": 21, "review_days": 2,
+                   "result_deadline": "2026-12-13"}
+    assert tools.call(cases, "plan_test", dated)["fits_deadline"]
+
+    cases = fresh("case_106", ("open_reference", {"delivery_id": "delivery_2014"}), ("calculate", {}))
+    claim = "Anker soundcore sets an engagement target. Fund ad_117 in California, where each kept order was the cheapest."
+    assert "say no and why" in tools.call(cases, "submit", {"case_id": "case_106", "asks": ["x"], "evidence": [], "rationale": "Yes, " + claim})["error"]
+
+    cases = fresh("case_82")
+    assert "shared cap" in tools.call(cases, "calculate", {"case_id": "case_82"})["error"]
+    cap = {"case_id": "case_82", "shared_cap": {"ad_ids": ["ad_135", "ad_136"], "usd": 110}}
+    out = tools.call(cases, "calculate", cap)
+    assert out["unallocated_budget_usd"] == 15 and "$110 can go into" in out["facts"][0]
+    wrong = {"case_id": "case_82", "asks": ["how much"], "evidence": [], "rationale": "$15 of the remaining $125 goes into next week's budget, "
+             "after $72 to ad_135 in the Northeast and $38 to ad_136 on the West Coast."}
+    assert "open with $110" in tools.call(cases, "submit", wrong)["error"]
+    assert tools.PROMISED_TEST.search("A follow-up test for ad_54 is recommended because")
+
+
 def test_new_plan_clears_the_old_test_price():
-    cases = fresh("case_50", ("calculate", {}), ("plan_test", {"cost_per_arm_usd": 22, "fees_usd": 6}))
+    cases = fresh("case_50", ("calculate", {}), ("plan_test", NEW_YORK_TEST))
     assert cases["case_50"].test_plan
     tools.call(cases, "calculate", {"case_id": "case_50"})
     assert cases["case_50"].test_plan is None
@@ -280,6 +336,40 @@ def test_unfinished_cases_are_labelled():
         finally:
             agent.run_session.__defaults__ = agent_traces
     assert "rules only" in rows[0]["rationale"] and json.loads(rows[0]["allocations_json"])
+
+
+def test_outage_pauses_and_resumes():
+    case = {"case_id": "case_52"}
+    script = [turn(*((n, case | a) for n, a in READ)), turn(("calculate", case | INVALID)), turn(("submit", case | GOOD))]
+    def overloaded(model, body):
+        if not up:
+            raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b"high demand"))
+        return next(replies)
+    with tempfile.TemporaryDirectory() as d:
+        defaults, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d),)
+        try:
+            run = lambda **kw: main.solve(llm.Gemini("gemini-3.5-flash-lite", store=d, post=overloaded, sleep=lambda s: None), [REQS["case_52"]], **kw)
+            up, replies = [], iter(script)
+            assert run() == [] and "rules only" in run(finish=True)[0]["rationale"]
+            assert llm.Gemini("gemini-3.5-flash-lite", store=d).remaining() == 450  # a refused call is not charged
+            up = [1]
+            assert "ad_71" in run()[0]["rationale"]
+            up = []  # now the saved replies carry the whole run
+            assert "ad_71" in run()[0]["rationale"]
+        finally:
+            agent.run_session.__defaults__ = defaults
+
+
+def test_faulty_request_does_not_block_the_run():
+    def refuse(model, body):
+        raise urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(text))
+    with tempfile.TemporaryDirectory() as d:
+        for text, kind in ((b"Invalid argument", llm.BadReply), (b"API key not valid", RuntimeError)):
+            try:
+                llm.Gemini("gemini-3.5-flash-lite", store=d, post=refuse, sleep=lambda s: None).generate({"x": 1})
+                raise AssertionError("should have failed")
+            except RuntimeError as e:
+                assert type(e) is kind
 
 
 def test_every_request_opens_and_falls_back():

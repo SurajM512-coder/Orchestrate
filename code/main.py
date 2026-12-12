@@ -13,19 +13,27 @@ COLUMNS = ("case_id", "allocations_json", "unallocated_budget_usd", "decision_me
 BATCH = 5
 
 
-def solve(client, requests):
-    """Batched first, then one retry alone for anything unfinished, then an openly labelled rules-only answer."""
+def solve(client, requests, finish=False):
+    """Batched first, then one retry alone for anything unfinished, then an openly labelled rules-only answer.
+
+    A spent quota or an outage pauses the run: the same command resumes it. `finish` labels the rest instead.
+    """
     rows, retry = {}, []
-    for i in range(0, len(requests), BATCH):
-        done = agent.run_session(client, requests[i:i + BATCH])
-        rows |= {c.case_id: c.row for c in done.values() if c.row}
-        retry += [r for r in requests[i:i + BATCH] if r["case_id"] not in rows]
-        print(f"{len(rows)} filed, {len(retry)} to retry, {client.remaining()} calls left today", flush=True)
-    for r in retry:
-        case = agent.run_session(client, [r])[r["case_id"]]
-        rows[r["case_id"]] = case.row or tools.fallback_row(case)
-        print(f"retry {r['case_id']}: {'filed' if case.row else 'rules-only fallback'}", flush=True)
-    return [rows[r["case_id"]] for r in requests]
+    try:
+        for i in range(0, len(requests), BATCH):
+            done = agent.run_session(client, requests[i:i + BATCH])
+            rows |= {c.case_id: c.row for c in done.values() if c.row}
+            retry += [r for r in requests[i:i + BATCH] if r["case_id"] not in rows]
+            print(f"{len(rows)} filed, {len(retry)} to retry, {client.remaining()} calls left today", flush=True)
+        for r in retry:
+            case = agent.run_session(client, [r])[r["case_id"]]
+            rows[r["case_id"]] = case.row or tools.fallback_row(case)
+            print(f"retry {r['case_id']}: {'filed' if case.row else 'rules-only fallback'}", flush=True)
+    except RuntimeError as e:
+        print(f"paused with {len(rows)} of {len(requests)} done: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        if not finish:
+            return [rows[r["case_id"]] for r in requests if r["case_id"] in rows]
+    return [rows.get(r["case_id"]) or tools.fallback_row(tools.Case(r)) for r in requests]
 
 
 def main():
@@ -34,6 +42,7 @@ def main():
     p.add_argument("--limit", type=int, help="only the first N requests")
     p.add_argument("--cases", nargs="+", help="only these case ids")
     p.add_argument("--offline", action="store_true", help="replay saved replies, never call the API")
+    p.add_argument("--finish", action="store_true", help="if the quota or the service stops the run, label the rest as rules-only")
     p.add_argument("--model", default="gemini-3.5-flash-lite")
     p.add_argument("--out", type=Path, help="default: output.csv for a full run, logs/trial.csv for a partial one")
     a = p.parse_args()
@@ -42,12 +51,14 @@ def main():
     a.out.parent.mkdir(exist_ok=True)
     requests = list(data.requests("sample_marketing_requests.csv" if a.samples else "marketing_requests.csv").values())
     requests = [r for r in requests if not a.cases or r["case_id"] in a.cases][:a.limit]
-    rows = solve(Gemini(a.model, a.offline), requests)
+    rows = solve(Gemini(a.model, a.offline), requests, a.finish)
+    if len(rows) < len(requests):
+        raise SystemExit("nothing written: run the same command again to resume")
     with open(a.out, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, COLUMNS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    print(f"wrote {len(rows)} rows to {a.out}")
+    print(f"wrote {len(rows)} rows to {a.out}, {sum(r['rationale'].startswith(tools.RULES_ONLY) for r in rows)} of them rules-only")
 
 
 if __name__ == "__main__":

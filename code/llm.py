@@ -15,15 +15,15 @@ URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateConten
 LIMITS = {"gemini-3.5-flash-lite": (15, 500), "gemini-3.1-flash-lite": (15, 500), "gemini-3.8-flash": (5, 20),
           "gemini-4-hydrogen": (5, 20), "gemini-3.6-flash": (5, 20)}
 SAFETY = 0.9
-RETRY_WAITS = (5, 20, 60)
+RETRY_WAITS = (10, 60, 180)
 
 
 class BudgetSpent(RuntimeError):
-    """No call was made: the model is at its daily allowance, or the run is offline with no saved reply."""
+    """No call was made: the model is at its daily allowance."""
 
 
 class BadReply(RuntimeError):
-    """The model answered without usable content."""
+    """The model gave no usable content, or the run is offline and nothing was saved."""
 
 
 def api_key():
@@ -78,7 +78,7 @@ class Gemini:
         if saved:
             reply = json.loads(path.read_text(encoding="utf-8"))
         elif self.offline:
-            raise BudgetSpent("offline run and this request has no saved reply")
+            raise BadReply("offline run and this request has no saved reply")
         else:
             self.store.mkdir(parents=True, exist_ok=True)
             reply = self._send(body)
@@ -93,6 +93,10 @@ class Gemini:
                           "output": usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)})
         return content
 
+    def _spend_back(self):
+        path, days, today = self._count()
+        path.write_text(json.dumps(days | {today: max(0, days.get(today, 0) - 1)}, indent=1))
+
     def _send(self, body):
         for wait in (*RETRY_WAITS, None):
             self._spend()
@@ -102,6 +106,10 @@ class Gemini:
                 text = e.read().decode(errors="replace")[:600]
                 if "PerDay" in text:
                     raise BudgetSpent(f"{self.model}: Google reports the daily limit is reached") from None
+                if e.code >= 500:  # an overloaded server answered nothing; the 10% margin covers it if Google counts it anyway
+                    self._spend_back()
+                if e.code == 400 and "API key" not in text:  # this request is at fault, so the run must not wait on it
+                    raise BadReply(f"Gemini HTTP 400: {text}") from None
                 if e.code not in (429, 500, 502, 503, 504) or wait is None:
                     raise RuntimeError(f"Gemini HTTP {e.code}: {text}") from None
             except (urllib.error.URLError, TimeoutError) as e:
