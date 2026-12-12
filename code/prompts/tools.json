@@ -1,0 +1,349 @@
+[
+ {
+  "name": "open_case",
+  "description": "Read a request: question, brief, placements, limits, results and ad copy. Start here.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "judge_evidence",
+  "description": "List reports that are superseded, unsigned, pending or from placements the client cannot buy. Use it when the question quotes a figure, a deck, a dashboard or a past report.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "referee_test",
+  "description": "Facts on the completed A/B test: assignment notes, batches, what really differed, and the odds the gap is chance. Required before calculate when completed_ab_test is set.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "inspect_creative",
+  "description": "What an ad's copy, image or video shows, and which seconds of video viewers saw. Use it for creative questions, placement approvals and any recommendation.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    },
+    "ad_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "case_id",
+    "ad_id"
+   ]
+  }
+ },
+ {
+  "name": "open_reference",
+  "description": "Open a delivery the question names as a reference, or list peer ads when delivery_id is omitted. References are never fundable.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    },
+    "delivery_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "calculate",
+  "description": "Compute the budget split, the margins that would flip it and the careless alternative. You supply the rules you read in the question. Never do this arithmetic yourself.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "split",
+      "one_block",
+      "options"
+     ],
+     "description": "split: normal. one_block: book at most one whole block or reservation. options: fixed signed packages with projected counts."
+    },
+    "min_outcomes": {
+     "type": "integer",
+     "description": "Minimum confirmed outcomes, only if the question sets one."
+    },
+    "unit_values": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ad_id": {
+        "type": "string"
+       },
+       "usd": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "ad_id",
+       "usd"
+      ]
+     },
+     "description": "Signed contribution per outcome for each ad, before any incentive. Use the version in effect at as_of."
+    },
+    "shared_cap": {
+     "type": "object",
+     "properties": {
+      "ad_ids": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "usd": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "ad_ids",
+      "usd"
+     ],
+     "description": "One cap covering several ads. Use the version in effect at as_of."
+    },
+    "excluded_ads": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ad_id": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "ad_id",
+       "reason"
+      ]
+     },
+     "description": "Ads that fail a creative approval or a second check. Give the detail or record id that rules them out."
+    },
+    "ab_test_valid": {
+     "type": "boolean",
+     "description": "False if assignment was not comparable: overlap, repeat subjects, a different source."
+    },
+    "ab_test_reason": {
+     "type": "string"
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "buys": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "ad_id": {
+           "type": "string"
+          },
+          "scope_id": {
+           "type": "string"
+          },
+          "usd": {
+           "type": "number"
+          },
+          "outcomes": {
+           "type": "number"
+          },
+          "adverse": {
+           "type": "number"
+          },
+          "base": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "ad_id",
+          "scope_id",
+          "usd",
+          "outcomes",
+          "adverse",
+          "base"
+         ]
+        }
+       }
+      },
+      "required": [
+       "name",
+       "buys"
+      ]
+     }
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "submit",
+  "description": "File the final answer. Allocations and metrics come from your last calculate call.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    },
+    "rationale": {
+     "type": "string",
+     "description": "25 to 45 words for the client."
+    },
+    "evidence": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "source_id": {
+        "type": "string"
+       },
+       "detail": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "source_id",
+       "detail"
+      ]
+     },
+     "description": "The 2 to 6 records that decided this case, including any you rejected, and why."
+    },
+    "creative_recommendations": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ad_variant_id": {
+        "type": "string"
+       },
+       "element": {
+        "type": "string"
+       },
+       "proposed_change": {
+        "type": "string"
+       },
+       "reference": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "source_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "element",
+       "proposed_change",
+       "reference",
+       "reason",
+       "source_id"
+      ]
+     }
+    },
+    "comparisons": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "status": {
+        "type": "string",
+        "enum": [
+         "analyzed",
+         "proposed"
+        ]
+       },
+       "arms": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "varied": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "held_fixed": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "finding": {
+        "type": "string"
+       },
+       "decision_rule": {
+        "type": "string"
+       },
+       "estimated_cost_usd": {
+        "type": "number"
+       },
+       "fits_deadline": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "status",
+       "arms",
+       "varied",
+       "held_fixed"
+      ]
+     }
+    }
+   },
+   "required": [
+    "case_id",
+    "rationale",
+    "evidence"
+   ]
+  }
+ }
+]

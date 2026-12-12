@@ -95,3 +95,14 @@ def peers(request):
         s["deliveries"] = _deliveries(s["scope_id"], request["as_of"])
         s["ads"] = {d["ad_id"]: ad(d["ad_id"]) for d in s["deliveries"]}
     return scopes
+
+
+def reference(delivery_id, as_of):
+    """One named delivery from any scope, for benchmark questions. None if it ran after the cutoff."""
+    found = _rows("SELECT * FROM delivery_report WHERE delivery_id=? AND delivery_date<=?", delivery_id, as_of)
+    if not found:
+        return None
+    row = _delivery(found[0], as_of)
+    row["scope"] = _rows("SELECT * FROM case_scopes WHERE scope_id=?", row["scope_id"])[0]
+    row["ad"] = ad(row["ad_id"])
+    return row

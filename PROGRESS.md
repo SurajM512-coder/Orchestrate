@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: Sat 12 Dec 2026, about 19:50 IST.
+Last updated: Sat 12 Dec 2026, about 19:44 IST.
 
 ## Done
 - Starter code pulled into the user's private repo `SurajM512-coder/Orchestrate` (`origin`); HackerRank's repo is `upstream`.
@@ -15,25 +15,28 @@ Last updated: Sat 12 Dec 2026, about 19:50 IST.
 
 - Code review: fixed a possible $0 funding line from float rounding and a crash on a block with no historical spend. Neither changed any of the 500 results.
 - Checked on all 500 requests: no value is published before it settles, no same-day report ties, no ad whose only limit is still in the future. `ad_limits.remaining_capacity` is always 0 with a $0 cap in scored rows, so the dollar cap already covers it.
+- `code/trust.py` (trust layer): `judge, referee, rejected_ads, flips, naive`. `code/test_trust.py`: 7 tests pass; margins are proved by applying them to every solvable request.
+- Trust findings on the 96 A/B tests: 26 changed two or three things at once (10 of them involve the CTA, image or video window, which only the catalog shows); in 36 of 95 measurable tests the gap has odds above 5% of being chance.
+
+- Agent, offline part: `code/llm.py` (call limits, saved replies, retries), `code/tools.py` (7 tools, submit checks), `code/agent.py` (loop, traces), `code/prompts/system.md`, `code/creatives.py` (79 files in 10 vision calls, not run yet), `code/main.py` (CLI). `plan.best_options` handles fixed booking packages.
+- `code/test_agent.py`: 10 tests with a fake model. 22 tests pass in total.
+- Second review fixed 7 problems before the push: invented rule values and creative timestamps were accepted, null arguments crashed a tool, cut-off replies were saved, and partial runs would have overwritten `output.csv`.
 
 ## In progress
-- Trust layer (step 1 below). The data and planning code is reviewed, committed and pushed.
+- First real calls (step 1 below).
 
 ## Failing or unhandled cases
 No test fails. These scored cases are not handled yet:
 | Cases | Cause |
 |---|---|
-| 36, 44, 59, 145, 158, 245, 282, 291, 296, 343, 346, 470, 518, 532, 569, 626 | `net_value` needs a dollar value per outcome that is only in the question or a signed limit. `metrics()` raises ValueError on purpose until `unit_values` is supplied. |
-| 293 | Fixed multi-placement packages with projected counts. `best_block()` handles single-ad blocks only. |
-| 429 | Two separate checks (94% first-attempt floor and zero live-mode misroutes). Code checks one. It funds $0, which is right on the first check alone. |
-| Requests with rules in the question | Minimum outcomes, shared caps, approved creative and fixed blocks are supported by parameters, but nothing reads them from the question yet. |
-| Creative-dependent requests | `excluded_ads` exists, but no image or video inspection yet. Example: `case_78` needs the white shoe (ad_219); `case_216` needs the footage that actually played. |
+| 36, 44, 59, 145, 158, 245, 282, 291, 296, 343, 346, 470, 518, 532, 569, 626 | Signed value per outcome: supported by `unit_values`, but the model must read it from the question. |
+| 293, 442 | Fixed booking packages: supported by mode `options`, tested by hand on 293. The model must fill in the options. |
+| 429 | Second safety check: supported by `excluded_ads`. The model must find the routing review. |
+| Creative-dependent requests | Tool is ready, but `code/creatives.json` does not exist until the 10 vision calls run. |
 
 Correction on record: `case_52` was wrongly reported as a bug. The code handles it correctly.
 
 ## Next steps, in order
-1. Trust layer: trust labels, A/B referee with the user's rule, flip points, naive-plan baseline, with tests. Offline.
-2. Agent: Gemini client with per-model call limits, saved replies and retries; tools; prompts; submit checks. Test with fake replies only.
-3. First real calls: describe the creatives, then 8 to 10 samples. Decide whether 3.5 Flash Lite is good enough.
-4. Fix problems, try about 25 scored cases, then start the full run before sleeping (target 00:30).
-5. Sunday: evaluator with planted errors, README and both reports, rerun weak cases after 13:30, package, interview prep, submit by 16:30.
+1. First real calls: describe the creatives, then 8 to 10 samples. Decide whether 3.5 Flash Lite is good enough.
+2. Fix problems, try about 25 scored cases, then start the full run before sleeping (target 00:30).
+3. Sunday: evaluator with planted errors, README and both reports, rerun weak cases after 13:30, package, interview prep, submit by 16:30.

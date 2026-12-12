@@ -1,6 +1,7 @@
 """Deterministic metrics and budget split. The LLM picks the rules, this file does the arithmetic."""
 import math
 import operator
+from itertools import combinations
 
 from data import latest
 
@@ -84,7 +85,7 @@ def metrics(ev, unit_values=None, min_outcomes=1, excluded_ads=()):
     return rows
 
 
-def _return_per_dollar(row):
+def return_per_dollar(row):
     """Outcomes (or net value) per historical ad dollar. Higher is better for every objective."""
     gain = row["primary"]["value"] if row["primary"]["name"] == "net_value" else row["qualifying_outcomes"]
     return gain / row["spend_usd"] if row["spend_usd"] else math.inf
@@ -105,7 +106,7 @@ def allocate(rows, budget, shared_cap=None):
     left = budget = float(budget)
     scope_left, shared_left = {}, float(shared_cap["usd"]) if shared_cap else math.inf
     plan = []
-    for row in sorted((r for r in rows if not r["blockers"]), key=_return_per_dollar, reverse=True):
+    for row in sorted((r for r in rows if not r["blockers"]), key=return_per_dollar, reverse=True):
         sid = row["scope"]["scope_id"]
         shared = shared_cap and row["ad_variant_id"] in shared_cap["ad_ids"]
         room = [left, scope_left.get(sid, row["scope_cap_usd"]), row["ad_cap_usd"], shared_left if shared else None]
@@ -146,3 +147,40 @@ def best_block(rows, request, unit_values=None):
     for p in projections:
         del p["row"]
     return plan, round(budget - (best["block_usd"] if best else 0), 2), projections
+
+
+def best_options(rows, request, options):
+    """For fixed, signed booking options: the affordable mix with the most projected outcomes.
+
+    options: [{"name", "buys": [{"ad_id", "scope_id", "usd", "outcomes", "adverse", "base"}]}]. Two options that
+    buy the same ad in the same scope overlap, so they never combine. The secondary limit applies to the pooled mix.
+    Returns (allocations, unallocated, every mix with its verdict).
+    """
+    budget, meets = float(request["budget_usd"]), COMPARE[request["secondary_operator"]]
+    index, mixes = {(r["ad_variant_id"], r["scope"]["scope_id"]): r for r in rows}, []
+    for mix in (c for n in range(1, len(options) + 1) for c in combinations(options, n)):
+        buys = [b for o in mix for b in o["buys"]]
+        keys = [(b["ad_id"], b["scope_id"]) for b in buys]
+        used = [index.get(k) for k in keys]
+        total = {f: sum(b[f] for b in buys) for f in ("usd", "outcomes", "adverse", "base")}
+        per_scope = {}
+        for b in buys:
+            per_scope[b["scope_id"]] = per_scope.get(b["scope_id"], 0) + b["usd"]
+        # The plan supplies its own projected secondary result, so a past miss does not block an option.
+        problems = [text for failed, text in (
+            (len(set(keys)) < len(keys), "options overlap"),
+            (total["usd"] > budget, "over budget"),
+            (None in used, "unknown ad or scope"),
+            (any(r and {"scope is not eligible", "creative fails the placement rules"} & set(r["blockers"]) for r in used),
+             "a placement or creative is not allowed"),
+            (any(r and r["ad_cap_usd"] is not None and b["usd"] > r["ad_cap_usd"] for r, b in zip(used, buys)), "over an ad cap"),
+            (any(r and r["scope_cap_usd"] is not None and per_scope[r["scope"]["scope_id"]] > r["scope_cap_usd"] for r in used),
+             "over a scope cap"),
+            (not meets(total["adverse"] * 100, float(request["secondary_limit_pct"]) * total["base"]), "misses the secondary limit"),
+        ) if failed]
+        mixes.append({"options": [o["name"] for o in mix], **total, "problems": problems, "buys": buys})
+    best = max((m for m in mixes if not m["problems"]), key=lambda m: (m["outcomes"], -m["usd"]), default=None)
+    plan = [_allocation(index[b["ad_id"], b["scope_id"]], b["usd"]) for b in best["buys"]] if best else []
+    for m in mixes:
+        del m["buys"]
+    return plan, round(budget - (best["usd"] if best else 0), 2), mixes
