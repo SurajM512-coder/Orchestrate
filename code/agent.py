@@ -16,9 +16,9 @@ def _open_cases(cases):
 
 def _status(cases):
     """What is left, per request. Asking for every request in one turn is what keeps the run inside the free quota."""
-    left = [f"{c.case_id}: " + ("calculated, ready to submit" if c.calc else "read the A/B test with referee_test, then calculate"
-                                if c.test and not c.test_read else "investigate if needed, then calculate") for c in _open_cases(cases)]
-    return "Open requests. Make at least one call for EVERY one of them in this turn:\n" + "\n".join(left)
+    left = [f"{c.case_id}: {', then '.join(c.todo())}" for c in _open_cases(cases)]
+    return ("Open requests with the least each one still needs. Investigate further where the question calls for it. "
+            "Make at least one call for EVERY one of them in this turn:\n" + "\n".join(left))
 
 
 def run_session(client, requests, traces=HERE / "traces"):

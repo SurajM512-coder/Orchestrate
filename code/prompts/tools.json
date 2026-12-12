@@ -143,7 +143,7 @@
        "reason"
       ]
      },
-     "description": "Ads that fail a creative approval or a second check. Give the detail or record id that rules them out."
+     "description": "Ads that fail a second check, such as a safety review. Give the record id that rules them out. For creative sign-offs use approvals."
     },
     "ab_test_valid": {
      "type": "boolean",
@@ -200,6 +200,75 @@
        "buys"
       ]
      }
+    },
+    "approvals": {
+     "type": "array",
+     "description": "Required when a sign-off depends on what an ad shows. One entry per candidate ad: does its copy, image and the footage that actually played meet EVERY condition in the question or ad limit? Judge strictly from inspect_creative. A required crop, placement of text or other display instruction that can be applied to the ad's own artwork is a condition to state, not a failure: set meets true and put what must be displayed in detail. Set false when the ad's content itself cannot satisfy the sign-off.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "ad_id": {
+        "type": "string"
+       },
+       "meets": {
+        "type": "boolean"
+       },
+       "detail": {
+        "type": "string",
+        "description": "The exact visual, line or seconds that decide it."
+       }
+      },
+      "required": [
+       "ad_id",
+       "meets",
+       "detail"
+      ]
+     }
+    }
+   },
+   "required": [
+    "case_id"
+   ]
+  }
+ },
+ {
+  "name": "plan_test",
+  "description": "Cost and timing of a proposed two-arm test when the question or a signed limit states a price, sample size or date. Code adds the cost, the money left after rollout and the result date to your proposed comparison. Call after calculate. With several slots, call it for each and finish with the one you recommend.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "case_id": {
+     "type": "string"
+    },
+    "cost_per_arm_usd": {
+     "type": "number"
+    },
+    "total_cost_usd": {
+     "type": "number",
+     "description": "Use instead of cost_per_arm_usd when the price covers both arms."
+    },
+    "fees_usd": {
+     "type": "number"
+    },
+    "start_date": {
+     "type": "string",
+     "description": "YYYY-MM-DD"
+    },
+    "result_deadline": {
+     "type": "string",
+     "description": "YYYY-MM-DD, only if the client gives a date for using the result."
+    },
+    "needed_per_arm": {
+     "type": "number"
+    },
+    "available_per_arm": {
+     "type": "number"
+    },
+    "daily_per_arm": {
+     "type": "number"
+    },
+    "review_days": {
+     "type": "number"
     }
    },
    "required": [
@@ -318,18 +387,6 @@
        "decision_rule": {
         "type": "string",
         "description": "For proposed: 'Switch if <primary metric> improves and <secondary metric> stays within <limit>, after both arms settle. Otherwise keep <current>.'"
-       },
-       "fits_deadline": {
-        "type": "boolean",
-        "description": "Only when the question gives a date for the test result. True if delivery plus reporting time meets it."
-       },
-       "cost_per_arm_usd": {
-        "type": "number",
-        "description": "Only when the question or a limit prices the test. Code totals both arms."
-       },
-       "fees_usd": {
-        "type": "number",
-        "description": "One-time test fees, only when stated."
        }
       },
       "required": [

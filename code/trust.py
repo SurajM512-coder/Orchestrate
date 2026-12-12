@@ -101,7 +101,8 @@ def referee(ev, rows):
                    f"the {changed[0]} alone" if changed[0] not in WHOLE else
                    f"the {changed[0]} as a whole: look inside it before crediting one detail"),
         "batch_outside_the_test_scope": scopes[0] != scopes[1],
-        "odds_gap_is_chance": _chance(*main) if usable else None,
+        "odds_gap_is_chance": (odds := _chance(*main) if usable else None),
+        "gap": ("not measurable yet" if odds is None else "too small to rule out chance" if odds > 0.05 else "larger than chance explains"),
     }
 
 
@@ -149,7 +150,8 @@ def flips(ev, rows, allocations):
         if not r["blockers"] or "scope is not eligible" in r["blockers"]:
             continue
         known = r["qualifying_outcomes"] is not None and r["primary"]["value"] is not None
-        if known and return_per_dollar(r) <= floor:
+        ruled_out = any(b.startswith("ruled out") for b in r["blockers"])
+        if known and return_per_dollar(r) <= floor and not ruled_out:
             continue
         waits = [settles[i] for i in r["sources"]["outcomes"] + r["sources"]["secondary"] if settles[i]]
         out.append({"ad_variant_id": r["ad_variant_id"], "scope": r["scope"], "state": "blocked",
