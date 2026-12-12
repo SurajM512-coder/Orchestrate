@@ -1,0 +1,19 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# submission files and transcripts (must stay out of version control)
+/log.txt
+/agent-trace/
+/agent-trace.zip
+/chat_transcript.zip
+/code.zip
+/output.csv
+/submission-stage/
+
+# local files
+.venv/
+__pycache__/
+*.pyc
+.cache/
