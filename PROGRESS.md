@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: Sat 12 Dec 2026, about 21:23 IST.
+Last updated: Sun 13 Dec 2026, about 01:30 IST.
 
 ## Done
 - Starter code pulled into the user's private repo `SurajM512-coder/Orchestrate` (`origin`); HackerRank's repo is `upstream`.
@@ -40,6 +40,9 @@ Last updated: Sat 12 Dec 2026, about 21:23 IST.
 - Run 3: all 27 funding lines pass a separate raw-record check (eligibility, limit, caps, totals). This does not prove they are the best choices.
 - Fourth review fixed the explanation problems at their cause: facts name the runner-up and why it lost, the breakdown that decides eligibility, and sign-off conditions. Submit refuses internal ids, a false "not eligible", and an unexplained disagreement; tests nobody asked for are dropped. None of the 37 sample answers trips these checks.
 - It also fixed 4 bugs: stale test price after a new plan, pending funnel counts shown as 0, output fields outside the contract, and creatives ruled out without being opened.
+- Pushed `05cadab`. Run 4 of the 25 (19 calls, `logs/first25.csv`): budgets unchanged, all pass the raw-record check, the 8 flagged explanations are fixed. 311 calls left until 13:30 IST Sunday. **The user said not to start the other 475 without approval.**
+- New wording problems in run 4: 43 gives a false reason for losing ad_42 (an $80 cap; it only costs more); 65, 67 print raw field names; 52, 55 have placeholder switch rules ("primary metric improves"); 50 tests ad_01 against ad_05 although more than the model check may differ; 61, 64 have no creative recommendation; 46, 60 still use jargon.
+- Fifth review fixed those at their cause: facts use plain words, not field names or team jargon; submit refuses a false "failed" reason, a proposed test of two different ads, and missing keep-visible advice, edit tests or wait dates. Plain-wording refusals stop after two tries so they never cost a correct answer. 30 tests pass; no false alarms on the 37 samples; the 500 plans are unchanged.
 
 ## Failing or unhandled cases
 No test fails. These scored cases are not handled yet:
@@ -52,7 +55,7 @@ No test fails. These scored cases are not handled yet:
 Correction on record: `case_52` was wrongly reported as a bug. The code handles it correctly.
 
 ## Next steps, in order
-1. Add submit checks for the open wording problems, commit, then rerun the 25 (about 19 calls).
+1. Fix the run 4 wording problems, commit, rerun the affected batches (up to 19 calls).
 2. Run the other 475 (about 360 calls at the current rate, more than the calls left tonight). Unfinished cases resume after 13:30 Sunday.
 3. Evaluator with planted errors, one verdict per case, and LLM review of risky cases with 3.1 Flash Lite.
 4. README, usage report, final rerun of weak cases, packaging, interview prep, submit by 16:30 Sunday.

@@ -39,6 +39,8 @@ GOOD = {"asks": ["which ad to fund", "a clean comparison"],
         "rationale": "Fund ad_71 in Nashik at $7.34 per verified purchase. The $2.47 refill batch held repeat shoppers, so the new "
                      "line earns no credit until a clean retest settles.",
         "evidence": [{"source_id": "delivery_623", "detail": "Refill batch with repeat shoppers, kept out of the test."}],
+        "creative_recommendations": [{"ad_variant_id": "ad_71", "element": "storefront photo", "proposed_change": "Show the top 76% only",
+                                      "reference": "top 76% of its height", "reason": "The lower part shows another store.", "source_id": "ad_71"}],
         "comparisons": [
             {"status": "analyzed", "arms": ["arm_01", "arm_02"], "varied": ["opening line"], "held_fixed": ["media"],
              "finding": "ad_71 cost $7.34 from 48 purchases. The refill batch is not comparable, so no lift can be claimed."},
@@ -150,7 +152,7 @@ def test_requests_create_duties():
     assert not any(tools.Case(REQS[c]).needs_approval for c in ("case_36", "case_43", "case_82"))
 
     facts = " ".join(tools.call(fresh("case_65"), "calculate", {"case_id": "case_65"})["facts"])
-    assert "logged 288 announcement_scheduled and 69 first_confirmed" in facts
+    assert "288 at the step 'announcement scheduled' and 69 at 'first confirmed" in facts and "_confirmed" not in facts
 
     facts = " ".join(tools.call(fresh("case_49"), "calculate", {"case_id": "case_49"})["facts"])
     assert "others is device (mobile can be booked; desktop cannot)." in facts  # both regions hold both kinds
@@ -183,6 +185,44 @@ def test_client_wording_is_checked():
     assert "accepted" in errors("case_65", "Of 288 announcements scheduled only 69 were confirmed, so fund ad_58 in US Eastern with all of it.")[0]
 
 
+def test_client_wording_names_real_reasons():
+    def filed(case, text, *steps, rules={}, **more):
+        cases = fresh(case, *steps, ("calculate", rules))
+        return tools.call(cases, "submit", {"case_id": case, "asks": ["where"], "evidence": [], "rationale": text, **more}).get("error", "accepted")
+    plain = "Yes, commit the last $160 to ad_41 in California, where each kept order cost $4.15. "
+    assert "ad_42 failed nothing" in filed("case_43", plain + "Ad_42 failed to clear the $80 ceiling.")
+    assert filed("case_43", plain + "Ad_42 also passes, but each kept order cost $7.54.") == "accepted"
+    assert filed("case_43", plain + "Some ad_41 buyers failed to keep their orders.") == "accepted"
+    assert "internal wording ['outcomes', 'retained_order']" in filed("case_43", plain + "It had 20 outcomes of type retained_order.")
+
+    cases = fresh("case_43", ("calculate", {}))  # wording alone never costs a correct answer its place
+    for i in range(tools.MAX_REFUSALS):
+        got = tools.call(cases, "submit", {"case_id": "case_43", "asks": ["x"], "evidence": [], "rationale": plain + "It had 20 outcomes."})
+    assert got == {"accepted": "case_43"}
+
+    test = {"status": "proposed", "varied": ["model check first"], "held_fixed": ["audience"], "decision_rule": "Switch if each kit gets cheaper."}
+    kits = "Reserve ad_01 in New York City and ad_05 in Chicago first, which leaves room for the test there by the end of January."
+    price = ("plan_test", {"cost_per_arm_usd": 22, "fees_usd": 6})
+    def arms(*names, **change):
+        cases = fresh("case_50", ("calculate", {}), price)
+        return tools.call(cases, "submit", {"case_id": "case_50", "asks": ["test"], "evidence": [], "rationale": kits,
+                                            "comparisons": [test | {"arms": list(names)} | change]}).get("error", "accepted")
+    assert "two different ads" in arms("ad_01", "ad_05")
+    assert arms("ad_01", "ad_01 with the check first") == "accepted"
+    assert "internal wording ['primary metric']" in arms("ad_01", "check first", decision_rule="Switch if primary metric improves.")
+
+    looks = [("inspect_creative", {"ad_id": a}) for a in ("ad_63", "ad_64")]
+    judged = [{"ad_id": "ad_63", "meets": False, "detail": "Battle Royale art"}, {"ad_id": "ad_64", "meets": True, "detail": "football field"}]
+    error = filed("case_61", "Fund ad_64 in this market, because it alone shows the football first session that the placement review requires.",
+                  *looks, rules={"approvals": judged})
+    assert "what to keep visible" in error and "propose one comparison" in error
+
+    wait = fresh("case_58", ("referee_test", {}), ("calculate", {"ab_test_valid": True, "ab_test_reason": "exclusive roster"}))
+    late = {"case_id": "case_58", "asks": ["wait"], "evidence": [], "rationale": "Texas should keep ad_131. The newer ad is unproven, because its "
+            "publication checks are still pending, so wait for them before paying for it."}
+    assert "settles on 2026-09-01" in tools.call(wait, "submit", late)["error"]
+
+
 def test_new_plan_clears_the_old_test_price():
     cases = fresh("case_50", ("calculate", {}), ("plan_test", {"cost_per_arm_usd": 22, "fees_usd": 6}))
     assert cases["case_50"].test_plan
@@ -193,7 +233,7 @@ def test_new_plan_clears_the_old_test_price():
 def test_facts_state_the_sums_clients_ask_for():
     case = tools.Case(data.requests("sample_marketing_requests.csv")["case_07"])
     text = " ".join(tools.calculate(case)["facts"])
-    for claim in ("TOTAL funded: $143", "26 outcomes", "2 of 28", "(92.86%)", "6.86 points inside"):
+    for claim in ("TOTAL funded: $143", "26 confirmed", "2 of 28", "(92.86%)", "6.86 points inside"):
         assert claim in text, claim
 
 

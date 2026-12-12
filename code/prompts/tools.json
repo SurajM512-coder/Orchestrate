@@ -367,7 +367,7 @@
         "items": {
          "type": "string"
         },
-        "description": "For proposed: two short names, such as 'current opening' and 'selector shown first'."
+        "description": "For proposed: one ad as it is, and the same ad with the one change, such as 'current ad_900' and 'ad_900 with the selector shown first'. Two different ads differ in more than one thing, so use them only to rerun a recorded test."
        },
        "varied": {
         "type": "array",
@@ -386,7 +386,7 @@
        },
        "decision_rule": {
         "type": "string",
-        "description": "For proposed: 'Switch if <primary metric> improves and <secondary metric> stays within <limit>, after both arms settle. Otherwise keep <current>.'"
+        "description": "For proposed, in the client's own terms, such as: 'Switch if the new opening lowers cost per kept sign-up and cancellations stay at or below 10% once both arms settle. Otherwise keep the current opening.'"
        }
       },
       "required": [

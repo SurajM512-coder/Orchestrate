@@ -22,6 +22,13 @@ PROMISED_TEST = re.compile(r"\b(propos\w*|recommend\w*|run|plan)\b[^.]{0,40}\b(t
 TEST_ASKED = re.compile(r"\b(tests?|testable|retest|experiment\w*|comparison|follow-up|a/b|revis\w+)\b", re.I)
 INTERNAL_ID = re.compile(r"\b(scope|arm|campaign|ad-limit|video-segment|outcome-report|secondary-report|ab-test)_\d+", re.I)
 CALLED_INELIGIBLE = re.compile(r"\b(ineligible|not eligible|missed eligibility|not bookable|cannot be (booked|funded))\b", re.I)
+CALLED_FAILED = re.compile(r"\b(fail(?:ed|s) to (?!beat|match|return|outperform)|failed (the|its|due|because|on)|fails (due|because|on)|was rejected|is rejected|rejected (due|because))\b", re.I)
+RAW_NAME = re.compile(r"\b(?!(?:ad|case|delivery)_\d)[a-z]+\d*(?:_[a-z\d]+)+\b")
+JARGON = re.compile(r"\b((?<!out of )scopes?|outcomes?|CPO|CPA|incumbent|(?:primary|secondary) (?:limit|metric|result)s?)\b", re.I)
+KEEP_VISIBLE = re.compile(r"keep visible|must be displayed", re.I)
+EDIT_ASKED = re.compile(r"keep visible\?.*\b(would|should|does)\b[^?.]*\?", re.I)
+PLAIN_BLOCKERS = (("scope is not eligible", "this placement cannot be booked"), ("scope cap", "placement cap"),
+                  ("qualifying outcome is", "its counted results are"), (" outcomes, below", " confirmed, below"))
 MAX_REFUSALS = 3
 
 
@@ -94,6 +101,21 @@ def _per(top, bottom):
     return round(top / bottom, 2) if bottom and top is not None else None
 
 
+def _plain(name):
+    """Event and metric names as words, because the write-up repeats whatever the facts say."""
+    return name.replace("_", " ")
+
+
+def _why(row):
+    """Why a row is blocked, in words a client would use."""
+    name, why = _plain(row["secondary"]["name"]), []
+    for text in row["blockers"]:
+        for team, client in (*PLAIN_BLOCKERS, ("secondary limit", f"{name} limit"), ("secondary metric", name)):
+            text = text.replace(team, client)
+        why.append(text)
+    return why
+
+
 def _metric(m):
     return {k: m[k] for k in ("name", "value", "unit", "status", "operator", "limit", "meets_limit") if k in m}
 
@@ -105,7 +127,7 @@ def _funnel(case, scope, ad_id):
         for event in {o["event"] for o in d["outcomes"]} - {case.request["success_event"]} if d["ad_id"] == ad_id else ():
             count = data.latest([o for o in d["outcomes"] if o["event"] == event])["count"]
             if count is not None:  # pending is not zero
-                steps[event] = steps.get(event, 0) + count
+                steps[_plain(event)] = steps.get(_plain(event), 0) + count
     return steps
 
 
@@ -116,10 +138,10 @@ def _breakdown(scopes):
     if not good or not bad:
         return []
     single = [f for f in fields if not {str(s[f]) for s in good} & {str(s[f]) for s in bad}]
-    names = lambda group, f: ", ".join(sorted({str(s[f]) for s in group}))
+    names = lambda group, f: ", ".join(sorted({_plain(str(s[f])) for s in group}))
     if single:
         return [f"{f} ({names(good, f)} can be booked; {names(bad, f)} cannot)" for f in single]
-    differs = lambda a, b: [f"{f} {b[f]} instead of {a[f]}" for f in fields if a[f] != b[f]]
+    differs = lambda a, b: [f"{f} {_plain(str(b[f]))} instead of {_plain(str(a[f]))}" for f in fields if a[f] != b[f]]
     near = [min((differs(g, b) for g in good), key=len) for b in bad]
     return ["a combination: refused placements have " + "; or ".join(" and ".join(d) for d in near if d)] if any(near) else []
 
@@ -138,7 +160,7 @@ def open_case(case):
                          "secondary_pct": r["secondary"]["value"], "secondary_status": r["secondary"]["status"],
                          "steps_before_outcome": _funnel(case, s, r["ad_variant_id"]),
                          "secondary_counts": f"{r['secondary']['numerator']} of {r['secondary']['denominator']}",
-                         "blockers": r["blockers"], "sources": r["sources"]} for r in rows]})
+                         "blockers": _why(r), "sources": r["sources"]} for r in rows]})
     return {
         **{k: v for k, v in req.items() if v != ""}, "brief": data.brief(req["campaign_id"]), "placements": scopes,
         "ads": {a: {"copy": x["ad_copy"], "cta": x["cta"], "media_files": len(x["media_paths"])}
@@ -309,27 +331,28 @@ def _totals(funded, spent):
         gap = abs(round(s["limit"] - s["value"], 2))
         room = f"{gap:g} points inside the {s['limit']:g}% limit" if gap else f"exactly on the {s['limit']:g}% limit, which passes"
         out.append(f"ROOM: {r['ad_variant_id']} in {r['region']} is {room}. The remaining {s['denominator'] - s['numerator']} of "
-                   f"{s['denominator']} reviewed ({round(100 - s['value'], 2):g}%) are outside {s['name']}.")
+                   f"{s['denominator']} reviewed ({round(100 - s['value'], 2):g}%) are outside {_plain(s['name'])}.")
     if len(funded) > 1:
         bad, base = (sum(r["secondary"][k] for r in funded) for k in ("numerator", "denominator"))
-        out.append(f"TOTAL funded: ${spent:g}; past results together {sum(r['qualifying_outcomes'] for r in funded)} outcomes; "
-                   f"{funded[0]['secondary']['name']} {bad} of {base} ({_per(100 * bad, base)}%).")
+        out.append(f"TOTAL funded: ${spent:g}; past results together {sum(r['qualifying_outcomes'] for r in funded)} confirmed; "
+                   f"{_plain(funded[0]['secondary']['name'])} {bad} of {base} ({_per(100 * bad, base)}%).")
     return out
 
 
 def _facts(case, rows, allocations, by_rate=True):
     """The decision in plain sentences, so the write-up repeats true reasons instead of guessing at them."""
     key = lambda x: (x["ad_variant_id"], x["scope"]["scope_id"])
+    event_name = _plain(case.request["success_event"])
     paid, index = {key(a): a["allocation_usd"] for a in allocations}, {key(r): r for r in rows}
 
     def describe(r):
         p, s, n = r["primary"], r["secondary"], r["qualifying_outcomes"]
         each = _per(r["spend_usd"], n)
-        result = f"past result {n} outcomes for ${r['spend_usd']:g}" if n is not None else "outcomes still pending"
+        result = f"past result {n} confirmed ({event_name}) for ${r['spend_usd']:g}" if n is not None else f"{event_name} still pending"
         result += f" (${each:g} each)" if each else ""
         result += f", net value ${p['value']:g}" if p["name"] == "net_value" and p["value"] is not None else ""
         rate = f"{s['value']:g}% ({s['numerator']} of {s['denominator']})" if s["value"] is not None else s["status"]
-        return f"{r['ad_variant_id']} in {r['region']} ({r['scope']['scope_id']}): {result}; {s['name']} {rate} against {s['operator']} {s['limit']:g}%"
+        return f"{r['ad_variant_id']} in {r['region']} ({r['scope']['scope_id']}): {result}; {_plain(s['name'])} {rate} against {s['operator']} {s['limit']:g}%"
 
     facts = [f"FUND ${usd:g}: {describe(index[k])}." for k, usd in paid.items()]
     if not paid:
@@ -340,15 +363,15 @@ def _facts(case, rows, allocations, by_rate=True):
     scopes = {s["scope_id"]: s for s in case.evidence["scopes"]}
     for k in paid:
         for event, count in _funnel(case, scopes[k[1]], k[0]).items():
-            facts.append(f"STEPS: {k[0]} in {index[k]['region']} logged {count} {event} and {index[k]['qualifying_outcomes']} "
-                         f"{case.request['success_event']}. Only the second figure counts.")
+            facts.append(f"STEPS: {k[0]} in {index[k]['region']} counted {count} at the step '{event}' and "
+                         f"{index[k]['qualifying_outcomes']} at '{event_name}'. Only the second figure counts.")
     for f in trust.flips(case.evidence, rows, allocations):
         r = index[key(f)]
         s, who = r["secondary"], f"{r['ad_variant_id']} in {r['region']} ({r['scope']['scope_id']})"
         if f["state"] == "blocked":
             until = f" Settles {f['settles_on']}." if f["settles_on"] else ""
             gap = (f" Misses the limit by {abs(round(s['value'] - s['limit'], 2))} points." if s["meets_limit"] is False else "")
-            facts.append(f"NOT FUNDED because {', '.join(r['blockers'])}: {describe(r)}.{gap}{until}")
+            facts.append(f"NOT FUNDED because {', '.join(_why(r))}: {describe(r)}.{gap}{until}")
             continue
         n = f["adverse_events_until_limit_fails"]
         count = s["numerator"] + n * (1 if s["operator"] == "<=" else -1)
@@ -357,10 +380,10 @@ def _facts(case, rows, allocations, by_rate=True):
                      f"{_per(100 * count, s['denominator'])}% ({count} of {s['denominator']}).")
         if by_rate and (rival := f["next_best"]):  # blocks and packages are chosen on whole projections, not on rate
             facts.append(f"RUNNER-UP: {describe(index[key(rival)])}. It is eligible and passes every check, it only returns less per "
-                         f"dollar. It becomes the better buy if {who} had {rival['outcomes_lost_until_it_wins']} fewer outcomes than it did.")
+                         f"dollar. It becomes the better buy if {who} had {rival['outcomes_lost_until_it_wins']} fewer confirmed than it did.")
     for x in trust.naive(rows, case.request["budget_usd"], allocations)["refused"]:
         if "scope is not eligible" in x["why_not"]:
-            facts.append(f"TEMPTING BUT REFUSED because {', '.join(x['why_not'])}: {describe(index[key(x)])}.")
+            facts.append(f"TEMPTING BUT REFUSED because {', '.join(_why(index[key(x)]))}: {describe(index[key(x)])}.")
     return facts
 
 
@@ -388,8 +411,13 @@ def _wording_problems(case, rationale):
     # A bookable ad may still be called ineligible in a market where it is, if the sentence names that market.
     closed = {s["region"].lower() for s in case.evidence["scopes"] if not s["eligible"]}
     passes = {r["ad_variant_id"] for r in case.calc["rows"] if not r["blockers"]}
+    clean = passes - {r["ad_variant_id"] for r in case.calc["rows"] if r["blockers"]}
+    funded = {a["ad_variant_id"] for a in case.calc["allocations"]}
     for sentence in re.split(r"(?<=[.!?;])\s+", rationale):
         wrong = sorted(_ids(sentence) & passes)
+        losers = sorted(i for i in _ids(sentence) - funded if i.startswith("ad_"))
+        if CALLED_FAILED.search(sentence) and losers and set(losers) <= clean:
+            problems.append(f"{losers[0]} failed nothing: it passes every check; give the real reason it lost, from facts")
         if len(wrong) == 1 and CALLED_INELIGIBLE.search(sentence) and not any(x in sentence.lower() for x in closed):
             problems.append(f"{wrong[0]} is eligible and passes every check; give the real reason from facts")
     if "disagree" in case.request["question"].lower() and case.calc["allocations"]:
@@ -401,6 +429,12 @@ def _wording_problems(case, rationale):
         if steps and not (final in said and steps & said):
             problems.append(f"explain the disagreement with both counts for {a['ad_variant_id']}, from the STEPS fact")
     return problems
+
+
+def _style_problems(texts):
+    """Words only the team uses. `texts` maps a field to what the client will read there."""
+    return [f"{field} uses internal wording {found}: name the real thing in plain words" for field, text in texts.items()
+            if (found := sorted({m.group(0) for p in (RAW_NAME, JARGON) for m in p.finditer(text)}))]
 
 
 def _comparison(case, c):
@@ -419,6 +453,10 @@ def _comparison(case, c):
     problems += _text_problems(case, "comparison", text, numbers=done)
     if not done and INTERNAL_ID.search(json.dumps([c.get("arms"), c.get("varied")])):
         problems.append("the arms of a proposed test are two versions of an ad, not placements or old arm ids")
+    ads = [{i for i in _ids(str(a)) if i.startswith("ad_")} for a in c.get("arms") or []]
+    tested = {a["ad_variant_id"] for a in case.test["arms"]} if case.test else set()
+    if not done and len(set().union(*ads)) > 1 and not set().union(*ads) <= tested:
+        problems.append("the arms are two different ads, so more than one thing changes: use one ad as it is against the same ad with the one change")
     clean = {"status": c.get("status"), "comparison_id": case.test["comparison_id"] if done and case.test else None,
              **{k: c.get(k) or [] for k in need[1:]}, "finding" if done else "decision_rule": text}
     if not done and case.test_plan:
@@ -483,16 +521,30 @@ def submit(case, asks, rationale, evidence=(), creative_recommendations=(), comp
     checked = [_comparison(case, c) for c in comparisons if (invited if c.get("status") == "proposed" else
                                                             case.test or c.get("status") != "analyzed")]
     problems += [p for _, ps in checked for p in ps]
+    proposed = any(c["status"] == "proposed" for c, _ in checked)
     if case.test and not any(c["status"] == "analyzed" for c, _ in checked):
         problems.append("report the completed A/B test as an analyzed comparison")
-    if case.test and not case.calc["rules"]["ab_test_valid"] and not any(c["status"] == "proposed" for c, _ in checked):
+    if case.test and not case.calc["rules"]["ab_test_valid"] and not proposed:
         problems.append("the test was ruled invalid, so propose a clean retest")
+    if KEEP_VISIBLE.search(case.request["question"]) and funded and not recs:
+        problems.append("the client asks what to keep visible: add a creative recommendation quoting what the funded ad must show")
+    if EDIT_ASKED.search(case.request["question"]) and funded and not case.test and not proposed:
+        problems.append("the client asks whether an edit would help and no record tests it: say so, and propose one comparison")
+    if "wait for" in case.request["question"].lower():
+        waits = {f["ad_variant_id"]: f["settles_on"] for f in trust.flips(case.evidence, case.calc["rows"], case.calc["allocations"])
+                 if f["state"] == "blocked" and f["settles_on"]}
+        late = [f"{ad} settles on {day}" for ad, day in waits.items() if date.fromisoformat(day).day not in map(float, _numbers(rationale))]
+        if late:
+            problems.append(f"the client asks what to wait for, so give the date in the rationale: {', '.join(late)}")
     if duties := [step for step in case.todo() if step != "submit"]:
         problems.append(f"still to do first: {', '.join(duties)}")
     said = " ".join([rationale, *(str(r.get("reason")) for r in creative_recommendations)])
-    if (case.priced_test or PROMISED_TEST.search(said)) and not any(c["status"] == "proposed" for c, _ in checked):
+    if (case.priced_test or PROMISED_TEST.search(said)) and not proposed:
         problems.append("you mention a test, or the client priced one, so add it as a proposed comparison" if invited else
                         "nobody asked for a test and none is needed, so do not recommend one")
+    if case.refusals < MAX_REFUSALS - 1:  # plain wording is worth a retry, never worth losing a correct answer
+        problems += _style_problems({"rationale": rationale, "a comparison": " ".join(c.get("finding") or c.get("decision_rule") or "" for c, _ in checked),
+                                     "a recommendation reason": " ".join(str(r.get("reason") or "") for r in recs)})
     if problems:
         case.refusals += 1
         raise ToolError("not accepted, fix and submit again: " + "; ".join(dict.fromkeys(problems)))
