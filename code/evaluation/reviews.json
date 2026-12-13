@@ -1,0 +1,302 @@
+{
+ "case_61": {
+  "fits": [
+   "ad_64"
+  ],
+  "reason": "ad_64 explicitly covers the first app session during football season, unlike ad_63."
+ },
+ "case_64": {
+  "fits": [
+   "ad_132"
+  ],
+  "reason": "ad_132 uses the views-without-conversions creative and copy."
+ },
+ "case_71": {
+  "fits": [
+   "ad_200"
+  ],
+  "reason": "ad_200 includes the training camp caption and forward-facing runner footage."
+ },
+ "case_78": {
+  "fits": [
+   "ad_219"
+  ],
+  "reason": "ad_219 features the required white leather upper with a contrasting navy Swoosh."
+ },
+ "case_86": {
+  "fits": [
+   "ad_208"
+  ],
+  "reason": "ad_208 shows a train rider visibly holding and unwrapping the candy bar."
+ },
+ "case_93": {
+  "fits": [
+   "ad_214"
+  ],
+  "reason": "ad_214 features the cleared dark matte black smartphone rather than the silver model."
+ },
+ "case_126": {
+  "fits": [
+   "ad_199"
+  ],
+  "reason": "ad_199 shows the group chat problem card before introducing the schedule build workflow."
+ },
+ "case_127": {
+  "fits": [
+   "ad_196"
+  ],
+  "reason": "ad_196 displays the required 'Same phones' text proposition."
+ },
+ "case_132": {
+  "fits": [
+   "ad_09"
+  ],
+  "reason": "ad_09 features floating close-up views of the Apple Watch Series 12."
+ },
+ "case_157": {
+  "fits": [
+   "ad_98"
+  ],
+  "reason": "ad_98 includes first app order browsing copy and a woman holding a smartphone."
+ },
+ "case_171": {
+  "fits": [
+   "ad_68"
+  ],
+  "reason": "ad_68 features copy specifically promoting weekend retailer availability for the multipack."
+ },
+ "case_192": {
+  "fits": [
+   "ad_200"
+  ],
+  "reason": "ad_200 shows the moving runner wearing earbuds, unlike ad_201."
+ },
+ "case_216": {
+  "fits": [
+   "ad_195"
+  ],
+  "reason": "Includes the required “Samsung presents” introduction within the served window."
+ },
+ "case_228": {
+  "fits": [
+   "ad_198"
+  ],
+  "reason": "Features the populated weekly shift schedule for the workflow-results slot rather than the intro prompt."
+ },
+ "case_241": {
+  "fits": [
+   "ad_211"
+  ],
+  "reason": "Shows the general edition cover without the “for Financial Services” label."
+ },
+ "case_242": {
+  "fits": [
+   "ad_97"
+  ],
+  "reason": "Uses the early-access drops wording and matching creative."
+ },
+ "case_246": {
+  "fits": [
+   "ad_206"
+  ],
+  "reason": "Features the man in the green sweater with no laptop in frame."
+ },
+ "case_249": {
+  "fits": [
+   "ad_192"
+  ],
+  "reason": "Fits within the 4-second limit while displaying the order-ahead message."
+ },
+ "case_257": {
+  "fits": [
+   "ad_63"
+  ],
+  "reason": "ad_63 highlights how Battle Royale works, whereas ad_64 does not feature Battle Royale."
+ },
+ "case_267": {
+  "fits": [
+   "ad_47"
+  ],
+  "reason": "ad_47 explicitly features the cost and capacity sizing guide messaging."
+ },
+ "case_268": {
+  "fits": [
+   "ad_202"
+  ],
+  "reason": "ad_202 includes the automation setup dialog and trigger fields, which ad_203 lacks."
+ },
+ "case_276": {
+  "fits": [
+   "ad_46"
+  ],
+  "reason": "ad_46 specifically promotes the AI factory and infrastructure guide."
+ },
+ "case_304": {
+  "fits": [
+   "ad_124"
+  ],
+  "reason": "ad_124 features QuietComfort Coastal Collection headphones rather than earbuds."
+ },
+ "case_305": {
+  "fits": [
+   "ad_213"
+  ],
+  "reason": "ad_213 includes the anchoring safety headline and avoids the tilt demonstration visual."
+ },
+ "case_326": {
+  "fits": [
+   "ad_61"
+  ],
+  "reason": "Includes 'scheduled post preview' wording and a 'Scheduling checklist'."
+ },
+ "case_376": {
+  "fits": [
+   "ad_205"
+  ],
+  "reason": "Shows a checkout screen displaying payment methods like Card, AU BECS, WeChat, and Alipay."
+ },
+ "case_379": {
+  "fits": [
+   "ad_207"
+  ],
+  "reason": "Features the presenter visibly sitting behind an open black laptop in the opening shot."
+ },
+ "case_388": {
+  "fits": [
+   "ad_216"
+  ],
+  "reason": "Uses English body copy as required by the placement partner."
+ },
+ "case_391": {
+  "fits": [
+   "ad_221"
+  ],
+  "reason": "Visibly shows the shared meal table covered with food and kids taking items."
+ },
+ "case_394": {
+  "fits": [
+   "ad_193"
+  ],
+  "reason": "Shows an animated mobile interface with a working pickup-time selector."
+ },
+ "case_397": {
+  "fits": [
+   "ad_209"
+  ],
+  "reason": "Shows a hand holding up a legible Salted Caramel Creme wrapper in the opening second."
+ },
+ "case_407": {
+  "fits": [
+   "ad_51"
+  ],
+  "reason": "Features the Red Roof Country Home playset creative instead of the Cozy Cottage."
+ },
+ "case_409": {
+  "fits": [
+   "ad_212"
+  ],
+  "reason": "Depicts a dresser tipping forward with extended drawers."
+ },
+ "case_435": {
+  "fits": [
+   "ad_220"
+  ],
+  "reason": "Features the solo kitchen-counter sequence instead of the kids and family table scene."
+ },
+ "case_451": {
+  "fits": [
+   "ad_50"
+  ],
+  "reason": "Uses Cozy Cottage playset copy tailored for gift shopping."
+ },
+ "case_452": {
+  "fits": [
+   "ad_72"
+  ],
+  "reason": "Contains Parbhani parlour wording and shows the Parbhani storefront."
+ },
+ "case_454": {
+  "fits": [
+   "ad_215"
+  ],
+  "reason": "Only ad_215 shows the light silver device hero."
+ },
+ "case_455": {
+  "fits": [
+   "ad_217"
+  ],
+  "reason": "Only ad_217 features Telugu body copy."
+ },
+ "case_456": {
+  "fits": [
+   "ad_194"
+  ],
+  "reason": "Only ad_194 shows a Fold8 screen explicitly labeled Quick Share."
+ },
+ "case_516": {
+  "fits": [
+   "ad_11"
+  ],
+  "reason": "Only ad_11 features AirPods Max 2 creative."
+ },
+ "case_536": {
+  "fits": [
+   "ad_204"
+  ],
+  "reason": "Only ad_204 displays the readable purple Payment Links title card."
+ },
+ "case_572": {
+  "fits": [
+   "ad_131"
+  ],
+  "reason": "Only ad_131 contains the first sandbox publish walkthrough copy."
+ },
+ "case_579": {
+  "fits": [
+   "ad_210"
+  ],
+  "reason": "ad_210 displays the cleared Financial Services edition title on the booklet cover."
+ },
+ "case_581": {
+  "fits": [
+   "ad_67"
+  ],
+  "reason": "ad_67 uses festive get-together holiday copy with matching holiday imagery."
+ },
+ "case_588": {
+  "fits": [
+   "ad_218"
+  ],
+  "reason": "ad_218 features the reserved all-black shoe SKU rather than the white SKU."
+ },
+ "case_595": {
+  "fits": [
+   "ad_71"
+  ],
+  "reason": "ad_71 features Panchvati, Nashik parlour copy along with storefront imagery."
+ },
+ "case_599": {
+  "fits": [
+   "ad_58"
+  ],
+  "reason": "ad_58 features calendar wording without the scheduling checklist."
+ },
+ "case_610": {
+  "fits": [
+   "ad_123"
+  ],
+  "reason": "ad_123 is a still featuring Bose Sport Open Earbuds in the Coastal Collection."
+ },
+ "case_612": {
+  "fits": [
+   "ad_197"
+  ],
+  "reason": "Ad 197 leads directly with the promotional pricing and four-line qualifier, fitting the price-led slot."
+ },
+ "case_627": {
+  "fits": [
+   "ad_203"
+  ],
+  "reason": "Ad 203 focuses on the generated draft with Highlights, omitting the excluded setup modal."
+ }
+}

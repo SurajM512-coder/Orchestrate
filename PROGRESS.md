@@ -51,21 +51,25 @@ Last updated: Sun 13 Dec 2026, about 02:25 IST.
   - 123 called a test invalid because two things changed (wrong budget; sample case_32 shows the right reading). 171 and 192 rejected the ad the sign-off described. 87 said $130 was committed when $65 was. 82, 143, 165, 207 read "next week's budget" as the leftover. 138 misdated a test. 34 "performance deck" requests invite invented claims about a deck nobody supplied. All are now refused or stated in the facts.
   - A stated shared cap can no longer be dropped, and a requested test must be filed.
 - Sixth review fixed 5 bugs before the commit: an HTTP 400 on one batch would have paused the run forever, an honest "fund nothing" answer could be refused, "$0.55" read as "$0", "missed" read as a claim about the deck, and offline runs did not say how many rows are rules-only. 33 tests pass and the 130-request replay is still byte-identical.
-- For the final pass: 192's proposed test borrows "first flavor" from a batch-mate (the only such leak found in 130).
+- **All 500 were filed on Sunday 13 Dec by 14:25 IST** (`logs/final_v1.csv`): 584 funding lines pass the raw-record check, 4 correctly fund nothing, 0 rules-only, offline replay byte-identical. Reading every answer still found mistakes that check cannot see:
+  - **Deck requests (34):** I had wrongly concluded that no record shows the deck. Each has an outcome report `planning_deck_credited_outcomes`: the deck gives the winner's count to the losing ad. Budgets were right; the rationale must now say whose count it is, and the record is cited.
+  - **Sign-offs that separate two variants (30 checked by hand):** 268, 397, 409, 536 approved both ads and funded the cheaper, wrong one. The agent now gets one second look at what really played.
+  - 438 called a valid test invalid (the word "randomized" passed for a fault). 210, 235, 83, 571, 578 misread "only if the settled count is zero". 250 credited one edit when two changed. 359, 407, 451, 452, 458, 128, 196 skipped the client's question. 293 misstated a rate. 192 borrowed another client's flavor.
+- The last rerun paused at request 285 on our own 450-call stop; about 9 batches with the last fixes are left. `python3 code/main.py --out logs/final.csv` resumes.
 - **Do not change prompts, tool schemas or facts text now:** it invalidates saved replies. Submit checks are safe, they only affect sessions they trigger in.
 
+- **Final run, Sunday 15:31 IST:** 3.5 Flash Lite hit Google's real daily limit at 465 recorded calls, because Google also counts 503 refusals (our counter now does too). So the first answers stay, and the 16 that rest on a doubtful judgement were redone by 3.1 Flash Lite. All 5 known wrong budgets are fixed and 388 no longer follows a superseded note.
+- **`output.csv` is written** by `python3 code/main.py --offline`: 500 rows, 0 rules-only, repeatable byte for byte, 0 raw-record errors, 34 tests pass.
+- **Evaluator done:** 495 PASS, 2 REVIEW (157, 192), 3 FAIL (388, 394, 612). 0 of 37 worked samples flagged by mistake, every planted error caught. 551 calls behind the final answers, 9.5M tokens, $0 paid, about $5.00 at list prices.
+
 ## Failing or unhandled cases
-No test fails. These scored cases are not handled yet:
 | Cases | Cause |
 |---|---|
-| 36, 44, 59, 145, 158, 245, 282, 291, 296, 343, 346, 470, 518, 532, 569, 626 | Signed value per outcome: supported by `unit_values`, but the model must read it from the question. |
-| 293, 442 | Fixed booking packages: supported by mode `options`, tested by hand on 293. The model must fill in the options. |
-| 429 | Second safety check: supported by `excluded_ads`. The model must find the routing review. |
-
-Correction on record: `case_52` was wrongly reported as a bug. The code handles it correctly.
+| 388, 394, 612 | Money is right, but the agent signed off both variants although the handoff separates them. |
+| 157 | Funds ad_97; the blind reviewer prefers ad_98. The budget may be wrong. |
+| 192 | Funds ad_201; the blind reviewer says ad_200. My reading of the scenes agrees with ad_201. |
+| 442 | One phrase names the Seattle video with the wrong ad number. The budget is right. |
 
 ## Next steps, in order
-1. Run 4 wording problems: done.
-2. After 13:30 IST: run requests 130-500 in chunks (about 330 calls of 450), reading each chunk. Unfinished cases resume after 13:30 Sunday.
-3. Evaluator with planted errors, one verdict per case, and LLM review of risky cases with 3.1 Flash Lite.
-4. README, usage report, final rerun of weak cases, packaging, interview prep, submit by 16:30 Sunday.
+1. Package `code.zip`, `output.csv`, `chat_transcript.zip`; submit by 16:30 Sunday.
+2. 30-minute AI interview within 1 hour of submitting.

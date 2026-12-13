@@ -21,6 +21,8 @@ PROMISED_TEST = re.compile(r"\b(propos\w*|recommend\w*|run|plan)\b[^.]{0,40}\b(t
                            r"(^|[.;] )Test (?!gap|result)|\b(test|retest|comparison)\b[^.]{0,30}\b(is|are) (proposed|recommended|needed)\b", re.I)
 WANTS_TEST = re.compile(r"how would you test|what to test next|\bnext test\b|what a/b test|edit that can be tested|"
                         r"\b(propose|design|recommend|suggest|give)\b(?![^.?!]*only if)[^.?!:]{0,30}\b(test|comparison|next edit|one change)\b", re.I)
+ONLY_IF_ZERO = re.compile(r"[^.]*\btest for (ad_\d+) only if[^.]*settled count of zero", re.I)
+NO_TEST = re.compile(r"\bno\b[^.,;]{0,25}\b(test|retest|comparison)\b[^.,;]*|\bnot (yet )?(recommend|propos|run|plan)\w*[^.,;]*", re.I)
 # Checks on what the client reads.
 TEST_ASKED = re.compile(r"\b(tests?|testable|retest|experiment\w*|comparison|follow-up|a/b|revis\w+)\b", re.I)
 INTERNAL_ID = re.compile(r"\b(scope|arm|campaign|ad-limit|video-segment|outcome-report|secondary-report|ab-test)_\d+", re.I)
@@ -32,8 +34,16 @@ KEEP_VISIBLE = re.compile(r"keep visible|must be displayed", re.I)
 EDIT_ASKED = re.compile(r"keep visible\?.*\b(would|should|does)\b[^?.]*\?", re.I)
 PLAIN_BLOCKERS = (("scope is not eligible", "this placement cannot be booked"), ("scope cap", "placement cap"),
                   ("qualifying outcome is", "its counted results are"), (" outcomes, below", " confirmed, below"))
-ASSIGNMENT_FAULT = re.compile(r"overlap|repeat|duplicat|match|roster|assign|source|batch|subject|random|contaminat|unsigned|shared|same (people|users|shoppers)", re.I)
-DECK_CLAIM = re.compile(r"\bdeck\b[^.]*(\b(incorrect|wrong|mis(?:cred|attr|led|lead|stat|rep)|correct|supersed|held|holds|overstat|inflat)|\bcredit\w* ad[_ ]\d)", re.I)
+ASSIGNMENT_WORDS = re.compile(r"overlap|repeat|duplicat|match|roster|assign|source|batch|subject|random|contaminat|unsigned|shared|same (people|users|shoppers)", re.I)
+# Faults only: "randomized" or "well matched" in a reason must not pass for one.
+ASSIGNMENT_FAULT = re.compile(r"overlap|repeat|duplicat|roster|batch|contaminat|unsigned|unlinked|unmatched|mismatch|refill|outside the test|"
+                              r"\b(not|non|without)\b[ -]?random|\bsame (people|users|shoppers|households)", re.I)
+DECK_EVENT = "planning_deck_credited_outcomes"
+TWO_ADS = re.compile(r"\btest\w* (ad_\d+) (?:versus|vs\.?|against) (?!\1\b)ad_\d+", re.I)
+UNTESTED = re.compile(r"\b(not|never|no) (?:\w+ ){0,2}(show|test|prove|record|evidence|say|establish|measure)\w*|\buntested|\bno records?\b", re.I)
+NEGATIVE = re.compile(r"\b(no|not|cannot|can't|never|neither|unusable)\b", re.I)
+WHOLE_AD = re.compile(r"\b(whole|multiple|several|together|both|two|cannot|can't|not)\b|more than one", re.I)
+EXACTLY = re.compile(r"([\d.]+)%(?:(?!\. )[^%])*\bexactly (?:meet|match|at|on)\w*[^%]*?([\d.]+)%", re.I)
 COMMITS = re.compile(r"\b(?:commit|fund|allocat|reserv|spend|invest|book)\w*\b[^.$]{0,30}\$([\d,]+(?:\.\d+)?)", re.I)
 PRICE_HELP = ("cost_per_arm_usd for a price per arm or total_cost_usd for a price covering both, fees_usd for a setup charge, "
               "and numbers of people or dates only if they are stated")
@@ -57,7 +67,7 @@ def _numbers(text):
 class Case:
     """Everything the agent has seen and decided for one request."""
 
-    def __init__(self, request):
+    def __init__(self, request, strict=False):
         self.request, self.case_id = request, request["case_id"]
         self.evidence = data.evidence(request)
         # Raw results do not depend on the question's rules, so a missing unit value must not hide them.
@@ -78,6 +88,12 @@ class Case:
         self.named = sorted(i for i in _ids(request["question"]) if i.startswith("delivery_"))
         self.referenced, self.unlike = set(), set()
         self.dated_test, self.none_approved = self.priced_test and "result date" in signed, False
+        # `doubt` sends a filed answer to a second model, whose session is strict: it must settle the doubt itself.
+        self.strict, self.doubt, self.looked_again = strict, None, False
+        handoffs = [l["reason"] for s in open_scopes for l in s["limits"]
+                    if l["state"] == "current" and "handoff for both trial variants" in (l["reason"] or "").lower()]
+        self.old_handoff = any(l["state"] != "current" and "handoff" in (l["reason"] or "").lower() for s in open_scopes for l in s["limits"])
+        self.handoff = next(iter(handoffs + re.findall(r"Placement approval requires[^.]*\.", request["question"])), None)
 
     def todo(self):
         """What this request still obliges the agent to do, in order."""
@@ -95,6 +111,8 @@ class Case:
 
     def test_invited(self):
         """A proposed test needs a reason: the client or a note raised one, or the finished test left the question open."""
+        if only := ONLY_IF_ZERO.search(self.request["question"]):
+            return any(r["ad_variant_id"] == only[1].lower() and r["qualifying_outcomes"] == 0 for r in self.calc["rows"])
         if TEST_ASKED.search(self.request["question"]) or self.needs_approval or self.priced_test:
             return True
         return bool(self.test) and not (self.calc["rules"]["ab_test_valid"] and len(self.test["changed"]) == 1
@@ -141,6 +159,21 @@ def _funnel(case, scope, ad_id):
             if count is not None:  # pending is not zero
                 steps[_plain(event)] = steps.get(_plain(event), 0) + count
     return steps
+
+
+def _deck(case):
+    """What the planning deck claims, and whose result its count really is. None when no deck record exists."""
+    for s in case.evidence["scopes"]:
+        for d in s["deliveries"]:
+            for o in d["outcomes"]:
+                if o["event"] == DECK_EVENT and o["count"] is not None:
+                    real = {r["ad_variant_id"]: r["qualifying_outcomes"] for r in case.facts if r["scope"]["scope_id"] == s["scope_id"]}
+                    owners = [a for a, n in real.items() if n == o["count"]]
+                    said, own = f"the deck credits {d['ad_id']} with {o['count']} in {s['region']}", real.get(d["ad_id"])
+                    return {"credited": d["ad_id"], "count": o["count"], "report_id": o["report_id"], "finding": said + (
+                        ", and the delivery results agree" if d["ad_id"] in owners else
+                        f", but the delivery results show {own if own is not None else 'no confirmed count'} for it"
+                        + (f"; the {o['count']} belong to {owners[0]}" if owners else ""))}
 
 
 def _breakdown(scopes):
@@ -214,6 +247,14 @@ def inspect_creative(case, ad_id):
             "played_windows": played, "note": "viewers saw only the played windows" if played else None}
 
 
+def _shown(case, ad_id):
+    """What viewers of this ad saw: the scenes inside the played window, or the still image."""
+    ad = inspect_creative(case, ad_id)
+    windows = [(w["from_s"], w["to_s"]) for w in ad["played_windows"]]
+    return [x["shows"] for m in ad["media"] for x in m.get("scenes") or [{"from_s": 0, "to_s": 0, "shows": m["description"]}]
+            if not windows or any(x["from_s"] < end and x["to_s"] > start for start, end in windows)]
+
+
 def open_reference(case, delivery_id=None):
     """A named benchmark delivery, or the list of peer deliveries when none is named."""
     req = case.request
@@ -252,6 +293,7 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
         raise ToolError(f"not ads in this request: {unknown}")
     if case.one_block and mode != "one_block":
         raise ToolError("the question allows one whole block or reservation only: use mode one_block")
+    doubt = None
     if case.needs_approval:
         if unseen := [a for a in case.candidates if a not in case.inspected]:
             raise ToolError(f"a sign-off depends on the creative: call inspect_creative for {unseen} first")
@@ -263,6 +305,19 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
                             "a whole, so its copy, its media and the footage that played count together, and a summary of a video can "
                             "leave a view out. If one ad clearly fits the wording better than the others, approve it and say why. If "
                             "none does, send the same call again")
+        if case.handoff and len(approvals) > 1 and all(x["meets"] for x in approvals):
+            doubt = "every variant was approved"
+        shown = json.dumps({a: _shown(case, a) for a in case.candidates}, ensure_ascii=False) if case.strict and case.handoff else ""
+        if shown and not case.looked_again and not doubt and (case.old_handoff or not any(x["meets"] for x in approvals)):
+            case.looked_again = True
+            raise ToolError(f"check this judgement against the requirement in force, not a superseded note. It reads: '{case.handoff}' The ads showed: "
+                            f"{shown}. It is met by the ad whose copy and scene carry that message, even if a summary of the picture leaves a detail "
+                            "out. Correct your approvals, or send the same call again if they already follow it")
+        if shown and not case.looked_again and doubt:
+            case.looked_again = True
+            raise ToolError("you approved every variant, but the requirement in force is written to tell them apart. Ignore superseded notes. It "
+                            f"reads: '{case.handoff}' Check each sentence, above all what it excludes, against what each ad really showed: {shown}. "
+                            "Reject the variant that fits it less well, or send the same call again if both truly meet every sentence")
     ignored = []
     if unit_values and req["objective"] != "net_value":
         ignored, unit_values = [*ignored, "unit_values: this request does not optimise net value"], ()
@@ -290,6 +345,8 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
         if ab_test_valid is None or not ab_test_reason:
             raise ToolError("set ab_test_valid and ab_test_reason after reading the assignment notes")
         if not ab_test_valid and not ASSIGNMENT_FAULT.search(ab_test_reason):
+            doubt = "a test was ruled invalid without naming a fault"
+        if not ab_test_valid and not (ASSIGNMENT_FAULT if case.strict else ASSIGNMENT_WORDS).search(ab_test_reason):
             raise ToolError("several changes at once, or a gap that may be chance, do not make a test invalid. They only limit what can be "
                             "claimed. Use false only for a fault in who was assigned to each arm, and name it; otherwise use true")
         excluded |= dict.fromkeys(trust.rejected_ads(case.test, ab_test_valid), "its only evidence is an invalid A/B test")
@@ -309,6 +366,7 @@ def calculate(case, mode="split", min_outcomes=1, unit_values=(), shared_cap=Non
         raise
     except ValueError as e:
         raise ToolError(f"{e}. Read the signed value in the question or the ad limits and pass unit_values") from None
+    case.doubt = doubt
     case.test_plan = None  # it was priced against the previous leftover budget
     case.calc = {"allocations": allocations, "unallocated_budget_usd": left, "rows": rows, "rules": {
         "mode": mode, "min_outcomes": min_outcomes, "unit_values": values, "shared_cap": shared_cap,
@@ -452,15 +510,21 @@ def _wording_problems(case, rationale):
             problems.append(f"{losers[0]} failed nothing: it passes every check; give the real reason it lost, from facts")
         if len(wrong) == 1 and CALLED_INELIGIBLE.search(sentence) and not any(x in sentence.lower() for x in closed):
             problems.append(f"{wrong[0]} is eligible and passes every check; give the real reason from facts")
-    if case.unlike and re.match(r"\W*yes\b", rationale, re.I) and re.search(r"engagement target|usable benchmark", case.request["question"], re.I):
+    if case.unlike and (re.match(r"\W*yes\b", rationale, re.I) or not NEGATIVE.search(rationale)) and re.search(r"engagement target|usable benchmark", case.request["question"], re.I):
         problems.append(f"{sorted(case.unlike)} never counted this client's result, so it cannot be the target or benchmark: say no and why")
     budget, total = float(case.request["budget_usd"]), sum(a["allocation_usd"] for a in case.calc["allocations"])
     if 0 < total < budget and budget in {float(n) for n in _numbers(" ".join(COMMITS.findall(rationale)))} and total not in {
             float(n) for n in _numbers(rationale)}:
         problems.append(f"only ${total:g} of the ${budget:g} is funded: give that figure and what stays unallocated")
-    if DECK_CLAIM.search(rationale):
-        problems.append("no record shows the deck or which ad it credited, so do not say it was right or wrong: say what the delivery "
-                        "results support in each market")
+    if "credits a single" in case.request["question"].lower() and case.test and len(case.test["changed"]) > 1 and not WHOLE_AD.search(rationale):
+        problems.append(f"the test changed {' and '.join(case.test['changed'])} together, so say no single edit can be credited, only the whole ad")
+    if (exact := EXACTLY.search(rationale)) and float(exact[1]) != float(exact[2]):
+        problems.append(f"{exact[1]}% does not exactly meet {exact[2]}%: work out the rate again from its two counts")
+    if (deck := _deck(case)) and not any(deck["credited"] in _ids(s) and deck["count"] in map(float, _numbers(s))
+                                         for s in re.split(r"(?<=[.!?;])\s+", rationale) if "deck" in s.lower()):
+        problems.append(f"say in one sentence whether the deck's claim holds: {deck['finding']}")
+    if TWO_ADS.search(rationale):
+        problems.append("a test compares one ad with the same ad after one change, not two different ads")
     if total and "how many dollars" in case.request["question"].lower() and re.search(r"\b(zero|no) dollars\b", rationale, re.I):
         problems.append(f"${total:g} can go into the next budget, not zero")
     amounts = _numbers(" ".join(re.findall(r"\$[\d,]+(?:\.\d+)?", rationale)))
@@ -531,6 +595,8 @@ def _core_refs(case):
                                                     else f"is {sec['status']}.") for i in src["secondary"]}
             if src["limit"]:
                 refs[src["limit"]] = f"{r['ad_variant_id']} current ad cap ${limits[src['limit']]['max_spend_usd']:g}."
+    if deck := _deck(case):
+        refs[deck["report_id"]] = deck["finding"][0].upper() + deck["finding"][1:] + "."
     return refs
 
 
@@ -575,6 +641,14 @@ def submit(case, asks, rationale, evidence=(), creative_recommendations=(), comp
         problems.append("the test was ruled invalid, so propose a clean retest")
     if KEEP_VISIBLE.search(case.request["question"]) and funded and not recs:
         problems.append("the client asks what to keep visible: add a creative recommendation quoting what the funded ad must show")
+    if EDIT_ASKED.search(case.request["question"]) and funded and not case.test and not UNTESTED.search(rationale):
+        problems.append("the client asks whether an edit would help: answer it in the rationale, the records do not show whether it does")
+    if "can the team apply" in case.request["question"].lower() and not re.search(r"\b(yes|no|not|cannot|can|apply)\b", rationale, re.I):
+        problems.append("the client asks whether the team can apply the edit: open with yes or no and why")
+    if invited and ONLY_IF_ZERO.search(case.request["question"]) and not proposed:
+        problems.append("that ad settled at zero, so the note asks for a follow-up test: say so and add it as a proposed comparison")
+    if not invited and ONLY_IF_ZERO.search(case.request["question"]) and not re.search(r"pending|not (yet )?settled", rationale, re.I):
+        problems.append("that ad has not settled at zero: say its results are pending, so no follow-up test is due yet")
     if WANTS_TEST.search(case.request["question"]) and not proposed:
         problems.append("the client asks for a test, so add it as a proposed comparison with one change")
     if EDIT_ASKED.search(case.request["question"]) and funded and not case.test and not proposed:
@@ -588,7 +662,7 @@ def submit(case, asks, rationale, evidence=(), creative_recommendations=(), comp
     if duties := [step for step in case.todo() if step != "submit"]:
         problems.append(f"still to do first: {', '.join(duties)}")
     said = " ".join([rationale, *(str(r.get("reason")) for r in creative_recommendations)])
-    if (case.priced_test or PROMISED_TEST.search(said)) and not proposed:
+    if (case.priced_test or PROMISED_TEST.search(NO_TEST.sub("", said))) and not proposed:
         problems.append("you mention a test, or the client priced one, so add it as a proposed comparison" if invited else
                         "nobody asked for a test and none is needed, so do not recommend one")
     if case.refusals < MAX_REFUSALS - 1:  # plain wording is worth a retry, never worth losing a correct answer
@@ -635,6 +709,15 @@ SCHEMAS = {d["name"]: d["parameters"] for d in DECLARATIONS}
 TOOLS = {f.__name__: f for f in (judge_evidence, referee_test, inspect_creative, open_reference, calculate, plan_test, submit)}
 
 
+def _borrowed(case, mates, comparisons):
+    """Distinctive words in a proposed test that only another client's request in the same batch uses."""
+    words = lambda v: set(re.findall(r"[a-z]{5,}", json.dumps(v, default=str).lower()))
+    own = words([case.request, case.evidence, case.test, [_described(p) for a in case.evidence["ads"].values() for p in a["media_paths"]]])
+    said = words([[c.get("arms"), c.get("varied")] for c in comparisons if c.get("status") == "proposed"]) - own
+    asked = [r["question"].lower() for r in data.requests().values()]
+    return sorted(w for w in said if any(w in m.request["question"].lower() for m in mates) and sum(w in q for q in asked) < 25)
+
+
 def call(cases, name, args):
     """Run one tool call from the model. Anything wrong with it comes back as an error the model can fix."""
     args = {k: v for k, v in (args or {}).items() if v is not None}  # models send null for "not used"
@@ -649,6 +732,8 @@ def call(cases, name, args):
     if absent := [r for r in schema["required"] if r != "case_id" and args.get(r) in (None, "")]:
         return {"error": f"{name} needs {absent}"}
     try:
+        if name == "submit" and (words := _borrowed(case, [c for c in cases.values() if c is not case], args.get("comparisons") or [])):
+            raise ToolError(f"the proposed test uses {words}, which belong to another client's request: use this client's own ad and product")
         result = TOOLS[name](case, **args)
     except ToolError as e:
         return {"error": str(e)}

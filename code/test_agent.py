@@ -25,9 +25,9 @@ def client(replies, folder, **kw):
     return llm.Gemini("gemini-3.5-flash-lite", store=folder, post=lambda m, b: next(replies), sleep=lambda s: None, **kw)
 
 
-def fresh(case_id, *steps):
+def fresh(case_id, *steps, strict=False):
     """A case after running the given tool calls, which must all succeed."""
-    cases = {case_id: tools.Case(REQS[case_id])}
+    cases = {case_id: tools.Case(REQS[case_id], strict)}
     cases[case_id].show(tools.open_case(cases[case_id]))
     for name, args in steps:
         out = tools.call(cases, name, args | {"case_id": case_id})
@@ -231,11 +231,33 @@ def test_client_wording_names_real_reasons():
 
 
 def test_claims_must_fit_the_plan():
-    cases = fresh("case_123", ("referee_test", {}))
+    for strict in (False, True):
+        loose = fresh("case_123", ("referee_test", {}), strict=strict)
+        out = tools.call(loose, "calculate", {"case_id": "case_123", "ab_test_valid": False, "ab_test_reason": "randomized, but several changes"})
+        assert ("error" in out) == strict and (strict or "without naming a fault" in loose["case_123"].doubt)
+
+    cases = fresh("case_123", ("referee_test", {}), strict=True)
     ask = lambda why, valid=False: tools.call(cases, "calculate", {"case_id": "case_123", "ab_test_valid": valid, "ab_test_reason": why})
     assert "do not make a test invalid" in ask("several things changed together")["error"]
     assert ask("random, exclusive arms", True)["allocations"][0]["ad_variant_id"] == "ad_176"  # as in sample case_32
+    assert "do not make a test invalid" in ask("Randomized test, but multiple changes occurred together")["error"]
     assert "error" not in ask("repeat shoppers in one batch")
+
+    both = ("ad_204", "ad_205")
+    cases = fresh("case_536", ("referee_test", {}), *(("inspect_creative", {"ad_id": a}) for a in both), strict=True)
+    judge = lambda ok: tools.call(cases, "calculate", {"case_id": "case_536", "ab_test_valid": True, "ab_test_reason": "exclusive arms",
+                                  "approvals": [{"ad_id": a, "meets": a in ok, "detail": "title card"} for a in both]})
+    again = judge(both)["error"]
+    assert "Checkout screen" in again and "solid purple" in again and "Man wearing glasses" not in again  # that scene never played
+    assert judge(("ad_204",))["allocations"][0]["ad_variant_id"] == "ad_204"
+    assert "error" not in judge(both)  # asked once only
+    note = tools.Case(REQS["case_268"]).handoff
+    stale = fresh("case_388", ("referee_test", {}), *(("inspect_creative", {"ad_id": a}) for a in ("ad_216", "ad_217")), strict=True)
+    wrong = {"case_id": "case_388", "ab_test_valid": True, "ab_test_reason": "exclusive arms",
+             "approvals": [{"ad_id": a, "meets": a == "ad_217", "detail": "Telugu copy"} for a in ("ad_216", "ad_217")]}
+    assert "only the English body copy" in tools.call(stale, "calculate", wrong)["error"]  # the Telugu note was replaced
+    assert "error" not in tools.call(stale, "calculate", wrong)  # asked once only
+    assert "onboarding slot" in note and "output-verification" not in note  # the superseded note says the opposite
 
     cases = fresh("case_87", ("calculate", {}))
     answer = {"case_id": "case_87", "asks": ["commit"], "evidence": []}
@@ -253,8 +275,12 @@ def test_claims_must_fit_the_plan():
     cases["case_171"].row = None
     assert tools.call(cases, "calculate", judged("ad_68"))["allocations"][0]["ad_variant_id"] == "ad_68"
 
-    assert tools.DECK_CLAIM.search("The deck incorrectly credited ad_42.") and not tools.DECK_CLAIM.search(
-        "The deck credits one ad, but ad_42 missed the limit.")
+    cases = fresh("case_526", ("calculate", {}))
+    plan = " Fund ad_97 in Colorado with $65 and ad_98 in Texas with $35, and leave $30 unallocated."
+    answer = {"case_id": "case_526", "asks": ["which version"], "evidence": []}
+    assert "154 belong to ad_97" in tools.call(cases, "submit", answer | {"rationale": "The deck is not a delivery report." + plan})["error"]
+    assert "accepted" in tools.call(cases, "submit", answer | {"rationale": "The deck credits ad_98 with 154 orders that ad_97 earned." + plan})
+    assert "The deck credits ad_98 with 154 in Colorado" in cases["case_526"].row["evidence_refs_json"]
     both = ("ad_21", "ad_23")
     cases = fresh("case_138", *(("inspect_creative", {"ad_id": a}) for a in both),
                   ("calculate", {"approvals": [{"ad_id": a, "meets": True, "detail": "booth cut"} for a in both]}))
@@ -277,6 +303,44 @@ def test_claims_must_fit_the_plan():
              "after $72 to ad_135 in the Northeast and $38 to ad_136 on the West Coast."}
     assert "open with $110" in tools.call(cases, "submit", wrong)["error"]
     assert tools.PROMISED_TEST.search("A follow-up test for ad_54 is recommended because")
+
+
+def test_answers_must_follow_the_records():
+    say = lambda cases, cid, text, **kw: str(tools.call(cases, "submit", {"case_id": cid, "asks": ["x"], "evidence": [], "rationale": text} | kw))
+    test = {"status": "proposed", "arms": ["ad_135", "ad_135 with a new opening"], "varied": ["opening"], "held_fixed": ["audience"],
+            "decision_rule": "Switch if each review costs less."}
+    cases = fresh("case_210", ("calculate", {}))
+    assert "accepted" in say(cases, "case_210", "Commit $62 to ad_136 in the Northeast and leave $63 unallocated. Results for ad_135 are still "
+                             "pending, so no follow-up test is recommended yet.", comparisons=[test])
+    assert cases["case_210"].row["comparisons_json"] == "[]"  # the note allows a test only once ad_135 settles at zero
+    assert tools.PROMISED_TEST.search(tools.NO_TEST.sub("", "Records do not show whether it helps, so we propose a test."))
+
+    cases = fresh("case_250", ("referee_test", {}), ("calculate", {"ab_test_valid": True, "ab_test_reason": "random, exclusive arms"}))
+    assert "no single edit" in say(cases, "case_250", "Fund ad_161 in the Northeast. The test confirmed the creative edit caused a genuine lift in demos for this client.")
+    assert "does not exactly meet" in say(cases, "case_250", "The rate is 4% for ad_161, exactly meeting your 10% ceiling.")
+    assert not any(float(a) != float(b) for a, b in tools.EXACTLY.findall("A 12% test failure rate exactly meeting your 12% ceiling."))
+
+    ad_50, ad_51 = "Cozy Cottage unboxing", "Country Home play scenes"
+    cases = fresh("case_407", *(("inspect_creative", {"ad_id": a}) for a in ("ad_50", "ad_51")), ("calculate", {"approvals": [
+        {"ad_id": "ad_50", "meets": False, "detail": ad_50}, {"ad_id": "ad_51", "meets": True, "detail": ad_51}]}))
+    claim = "Fund ad_51 in the Northeast and keep the dollhouse play scenes visible. A delivery promise callout helps late shoppers."
+    assert "records do not show" in say(cases, "case_407", claim)
+    assert "records do not show" not in say(cases, "case_407", claim + " Records do not show that yet.")
+    assert tools.TWO_ADS.search("Test ad_85 versus ad_86 to evaluate it.") and not tools.TWO_ADS.search("Test ad_85 against ad_85 with it.")
+    cases = fresh("case_83", ("calculate", {}))
+    assert "results are pending" in say(cases, "case_83", "Commit part to ad_76 in Greater London. Ad_75 has zero settled bookings, so keep its test paused.")
+    cases = fresh("case_571", ("calculate", {}))
+    assert "settled at zero" in say(cases, "case_571", "Commit $67 to ad_23 in Greater London. Ad_21 had no confirmed claims at all, so pause it now.")
+
+    cases = fresh("case_458", ("referee_test", {}), ("calculate", {"ab_test_valid": True, "ab_test_reason": "random, exclusive arms"}))
+    assert "yes or no" in say(cases, "case_458", "Fund ad_159 in the Northeast, where each retained playset order cost the least of the two ads.")
+
+    cases = fresh("case_359", ("open_reference", {"delivery_id": "delivery_2203"}), ("calculate", {}))
+    assert "say no and why" in say(cases, "case_359", "Anker sets an engagement benchmark. Fund ad_117 in California, where each kept order cost least.")
+
+    cases = fresh("case_192") | fresh("case_195")
+    flavor = test | {"arms": ["ad_201", "ad_201 with first-flavor shot"], "varied": ["first-flavor shot"]}
+    assert "another client" in say(cases, "case_192", "x", comparisons=[flavor])
 
 
 def test_new_plan_clears_the_old_test_price():
@@ -330,7 +394,7 @@ def test_cut_off_reply_is_retried_and_never_saved():
 def test_unfinished_cases_are_labelled():
     case = {"case_id": "case_52"}
     with tempfile.TemporaryDirectory() as d:
-        agent_traces, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d),)
+        agent_traces, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d), False)
         try:
             rows = main.solve(client([turn(("judge_evidence", case))] * 2 * agent.MAX_STEPS, d), [REQS["case_52"]])
         finally:
@@ -346,12 +410,12 @@ def test_outage_pauses_and_resumes():
             raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b"high demand"))
         return next(replies)
     with tempfile.TemporaryDirectory() as d:
-        defaults, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d),)
+        defaults, agent.run_session.__defaults__ = agent.run_session.__defaults__, (Path(d), False)
         try:
             run = lambda **kw: main.solve(llm.Gemini("gemini-3.5-flash-lite", store=d, post=overloaded, sleep=lambda s: None), [REQS["case_52"]], **kw)
             up, replies = [], iter(script)
             assert run() == [] and "rules only" in run(finish=True)[0]["rationale"]
-            assert llm.Gemini("gemini-3.5-flash-lite", store=d).remaining() == 450  # a refused call is not charged
+            assert llm.Gemini("gemini-3.5-flash-lite", store=d).remaining() < 450  # Google charges refused calls too
             up = [1]
             assert "ad_71" in run()[0]["rationale"]
             up = []  # now the saved replies carry the whole run

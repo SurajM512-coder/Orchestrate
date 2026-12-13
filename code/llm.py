@@ -65,7 +65,7 @@ class Gemini:
             raise BudgetSpent(f"{self.model}: daily allowance reached")
         self.sleep(max(0, self._last + 60 / LIMITS[self.model][0] - time.monotonic()))
         self._last = time.monotonic()
-        # Counted before sending, because a failed request can still use up quota.
+        # Counted before sending: Google counts failed requests too, also the 503s of an overloaded server.
         path, days, today = self._count()
         days[today] = days.get(today, 0) + 1
         path.write_text(json.dumps(days, indent=1))
@@ -89,13 +89,9 @@ class Gemini:
         if not saved:
             path.write_text(json.dumps(reply, ensure_ascii=False), encoding="utf-8")
         usage = reply.get("usageMetadata", {})
-        self.used.append({"model": self.model, "input": usage.get("promptTokenCount", 0), "replayed": saved,
+        self.used.append({"model": self.model, "input": usage.get("promptTokenCount", 0), "replayed": saved, "reply": path.name,
                           "output": usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)})
         return content
-
-    def _spend_back(self):
-        path, days, today = self._count()
-        path.write_text(json.dumps(days | {today: max(0, days.get(today, 0) - 1)}, indent=1))
 
     def _send(self, body):
         for wait in (*RETRY_WAITS, None):
@@ -103,15 +99,13 @@ class Gemini:
             try:
                 return self.post(self.model, body)
             except urllib.error.HTTPError as e:
-                text = e.read().decode(errors="replace")[:600]
+                text = e.read().decode(errors="replace")
                 if "PerDay" in text:
                     raise BudgetSpent(f"{self.model}: Google reports the daily limit is reached") from None
-                if e.code >= 500:  # an overloaded server answered nothing; the 10% margin covers it if Google counts it anyway
-                    self._spend_back()
                 if e.code == 400 and "API key" not in text:  # this request is at fault, so the run must not wait on it
-                    raise BadReply(f"Gemini HTTP 400: {text}") from None
+                    raise BadReply(f"Gemini HTTP 400: {text[:600]}") from None
                 if e.code not in (429, 500, 502, 503, 504) or wait is None:
-                    raise RuntimeError(f"Gemini HTTP {e.code}: {text}") from None
+                    raise RuntimeError(f"Gemini HTTP {e.code}: {text[:600]}") from None
             except (urllib.error.URLError, TimeoutError) as e:
                 if wait is None:
                     raise RuntimeError(f"Gemini unreachable: {e}") from None

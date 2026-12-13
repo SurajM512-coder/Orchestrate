@@ -21,9 +21,9 @@ def _status(cases):
             "Make at least one call for EVERY one of them in this turn:\n" + "\n".join(left))
 
 
-def run_session(client, requests, traces=HERE / "traces"):
+def run_session(client, requests, traces=HERE / "traces", strict=False):
     """Work one batch until every request is filed, refused too often, or out of steps. Returns the cases."""
-    cases = {r["case_id"]: tools.Case(r) for r in requests}
+    cases = {r["case_id"]: tools.Case(r, strict) for r in requests}
     # Every request has to be read, so its records are handed over up front and no call is spent on asking.
     opened = [json.dumps(c.show(tools.open_case(c)), ensure_ascii=False) for c in cases.values()]
     contents = [{"role": "user", "parts": [{"text": t} for t in (*opened, _status(cases))]}]

@@ -46,7 +46,8 @@ Niche: **"Should I believe this number?"**
 2. `code/plan.py` (done): metrics with blocker reasons, budget split, shared caps, fixed blocks.
 3. Trust layer (next): believe / discount / reject labels with reasons, A/B test referee, flip points, naive-plan baseline.
 4. One agent (next) in a tool-calling loop that picks its own tools: look up evidence, judge trust, referee tests, calculate, inspect creatives, submit. Capped steps, retries, schema checks. Submission is refused if it cites a record it never opened or breaks a cap.
-5. Evaluator (later): recalculates independently, one verdict per case, LLM review of risky cases, and is itself tested with planted errors.
+5. Second model (done): 3.1 Flash Lite redoes the few answers that rest on a doubtful judgement, under stricter checks (`strict` in `tools.py`).
+6. Evaluator (done, `code/evaluation/`): recalculates independently, one verdict per case, blind sign-off review by 3.8 Flash, tested with planted errors.
 
 ## Key decisions
 - Python, standard library so far: the starter uses it, and there is less to break.
